@@ -1,11 +1,23 @@
 # Architecture
 
-D455 infrared rectified images and CameraInfo feed `rtabmap_sync/stereo_sync`. It publishes `/rgbd_image`; `stereo_metadata_relay.py` publishes `/stereo/rgbd_image`. The RGBD container carries the right stereo image in its depth field. The relay changes only the right CameraInfo frame name to `camera_infra2_optical_frame`; it does not change calibration or image pixels.
+NIDAR AirMouse uses a **LiDAR-only** perception and mapping pipeline paired with an **altitude-only** physical PX4 supervision controller. Depth Camera (RealSense D455) and camera-based VIO/OpenVINS components are retired to `archive/retired_depth_camera/`.
 
-`rtabmap_odom/stereo_odometry` publishes `/odom` with child `camera_link`. `nidar_bridge_v3.py` accepts only that child frame, corrects the camera lever arm, publishes body odometry to `/nidar/vehicle_odometry_preview_v2`, and broadcasts the output parent-to-`base_link` TF.
+## LiDAR Perception, Odometry, SLAM & Exploration
 
-MAVROS-to-PX4 visual odometry reception was verified separately by the project owner. The precise forwarding configuration is absent from project files. The preview bridge alone does not complete this connection. External-vision fusion is disabled.
+```text
+YDLIDAR X2 (/scan, laser_frame)
+  └─► static TF (base_link -> laser_frame, yaw = pi rad)
+  └─► RTAB-Map ICP Odometry (/odom_icp, odom -> base_link TF)
+        └─► SLAM Toolbox (/map, map -> odom TF)
+              └─► nidar_frontier_exploration (frontier_detector -> frontier_safety -> goal_ranker/selector -> A* path planner -> exploration_node)
+```
 
-Camera IMU streams are enabled but the preferred launcher has no IMU input remapping into odometry. The project term VIO does not demonstrate tightly coupled visual-inertial fusion in this configuration.
+- **Driver:** `ydlidar_ros2_driver` publishes 2D `LaserScan` on `/scan` (`inverted:=true`, `reversion:=false`, `7 Hz`, `8 m` max range).
+- **Odometry & Mapping:** `rtabmap_odom/icp_odometry` publishes `/odom_icp` and `odom -> base_link` TF; `slam_toolbox` (`async_slam_toolbox_node`) publishes `/map` and `map -> odom` TF.
+- **Exploration & Planning:** `nidar_frontier_exploration` detects frontiers, filters free-space clearance, ranks/selects goals, and computes A* paths on saved/live occupancy grids. Live closed-loop autonomous flight integration with PX4 is **not yet validated**.
 
-The waypoint planners are independent Python programs producing text, with no ROS or flight-control connection. No project-specific simulation or LiDAR source was found. Existing OpenVINS simulator code belongs to the legacy upstream source tree.
+## Physical Flight-Controller Architecture (Altitude-Only)
+
+- **Flight Controller:** Physical YARI FMU v6X.x running PX4 `v1.17.0`, connected over USB (`/dev/serial/by-id/usb-YARI_YARI_FMU_v6X.x_0-if00:115200`) via MAVROS `2.16.0` (`ROS_DOMAIN_ID = 0`).
+- **Controller:** `px4_flight_tests/scripts/physical_altitude_hold_controller.py` and `px4_flight_tests/src/physical_altitude_control.py` implement a 30 Hz altitude-only `OFFBOARD` (`SET_ATTITUDE_TARGET`) architecture using PX4's onboard attitude (`mc_att_control`) and vertical (`pos_vert_abs` / `velocity_vert`) estimates.
+- **Safety Lock:** `COMMAND_TRANSMISSION_ENABLED = False` is hardcoded; no setpoints are transmitted. LiDAR SLAM (`/odom_icp`) is **not** fused into PX4 EKF2 (`EKF2_EV_CTRL = 0`).

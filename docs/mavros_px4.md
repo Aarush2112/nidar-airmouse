@@ -1,17 +1,13 @@
 # MAVROS and PX4
 
-The project owner verified ROS odometry reaching the V3 bridge, MAVROS forwarding visual odometry, and PX4 receiving `vehicle_visual_odometry`. Camera-to-body TF geometry was checked. These observations were not repeated during repository preparation.
+## Physical YARI FMU v6X.x Status
+- **Firmware:** PX4 `v1.17.0` (`SYS_AUTOSTART = 4014`, `board_version = 1234`), verified read-only over USB (`/dev/serial/by-id/usb-YARI_YARI_FMU_v6X.x_0-if00`).
+- **MAVROS:** `ros-jazzy-mavros` `2.16.0` verified in 60-second telemetry-only integration (`STEP 36.46`): `/mavros/local_position/pose` (`30.02 Hz`), `/mavros/local_position/velocity_local` (`30.00 Hz`), `/mavros/extended_state` (`5.00 Hz`), `/mavros/state` (`1.05 Hz`), `/mavros/estimator_status` (`1.00 Hz`), `/mavros/battery` (`0.50 Hz`).
+- **Estimator state indoors:** `ESTIMATOR_STATUS.flags = 165` (`ATTITUDE`, `POS_VERT_ABS`, `VELOCITY_VERT`, `CONST_POS_MODE` valid; `POS_HORIZ_REL = 0`, `VELOCITY_HORIZ = 0`).
+- **External vision:** `EKF2_EV_CTRL = 0` (external-vision fusion disabled). LiDAR SLAM (`/odom_icp`) is **not** currently fused into PX4 EKF2, so horizontal position hold is unavailable.
+- **RC & Failsafes:** CH5 (`RC_MAP_FLTMODE = 5`) selects `MANUAL` (LOW) / `OFFBOARD` (MIDDLE) / `AUTO.LAND` (HIGH). `COM_RC_OVERRIDE = 1` disables stick override in `OFFBOARD`. `NAV_RCL_ACT = 3` (`0.5 s`) and `COM_OBL_RC_ACT = 4` (`1.0 s`) command `AUTO.LAND`, which falls back to unpositioned `DESCEND` indoors without `xy_valid`.
 
-**`EKF2_EV_CTRL=0`: external-vision fusion is disabled.** PX4 horizontal position and velocity are not valid for autonomous flight. Reception of a message is not estimator fusion or flight validation. Do not modify PX4 parameters or firmware as part of setup.
-
-## V3 preview bridge
-
-`script/nidar_bridge_v3.py` subscribes to `/odom`, filters for `child_frame_id == camera_link`, and publishes `nav_msgs/Odometry` to `/nidar/vehicle_odometry_preview_v2` with child `base_link`. Its internal node/log labels still say V2; this is the actual maintained V3 file.
-
-The camera offset is `(0.12, 0, 0)` metres in aligned camera/body axes. The bridge subtracts the orientation-rotated lever arm from position, and subtracts angular velocity cross lever arm from linear velocity. Pose covariance propagates with the world-frame lever arm and twist covariance with the body-frame lever arm using `J P Jᵀ`, `J = [[I, skew(lever)], [0, I]]`. Orientation and angular velocity are retained.
-
-It rejects invalid quaternion norm and non-finite covariance values, but does not implement comprehensive position, timestamp, tracking-loss or flight-safety validation. It broadcasts the output parent-to-body TF; avoid duplicate body TF authorities. Aligned axes and angular-rate/twist conventions need validation for each mount.
-
-The bridge itself has no MAVROS publisher, serial connection, ENU-to-NED conversion or PX4 output. Do not route its output directly to a differently framed interface without verifying conventions. The exact tested MAVROS forwarding/remapping/plugin configuration and connection settings were not found in the project and remain a reproducibility gap. No guessed connection endpoint is published.
-
-`script/nidar_fc.sh` observes an existing MAVROS connection and estimator status. It does not start MAVROS. This preparation did not launch it or alter existing ROS processes.
+## Physical 1 m Altitude-Only Controller
+- **Files:** `px4_flight_tests/config/physical_altitude_hold_60s.json`, `px4_flight_tests/src/physical_altitude_control.py`, `px4_flight_tests/scripts/physical_altitude_hold_controller.py`.
+- **Safety lock:** `COMMAND_TRANSMISSION_ENABLED = False` (hardcoded, non-configurable). No `SET_ATTITUDE_TARGET`, arming, or motor commands are transmitted.
+- **Historical note:** Camera-based V3 preview bridge (`nidar_bridge_v3.py`) has been retired to `archive/retired_depth_camera/script/`.
