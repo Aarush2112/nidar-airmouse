@@ -1,102 +1,159 @@
 # NIDAR AirMouse
 
-Autonomous LiDAR-based indoor mapping, SLAM, frontier exploration, and PX4 altitude-only flight test preparation on Raspberry Pi 5 running Ubuntu 24.04.5 ARM64 and ROS 2 Jazzy.
+Autonomous GPS-denied indoor drone platform combining **Autonomous Flight V1** (RC-triggered 1.0 m barometer-backed altitude mission) with a deferred **LiDAR-only SLAM and frontier exploration** stack on Raspberry Pi 5 (Ubuntu 24.04.5 ARM64, ROS 2 Jazzy).
 
-## Hardware
+## Hardware Stack
 
-- **Companion Computer**: Raspberry Pi 5 (Ubuntu 24.04.5 ARM64, ROS 2 Jazzy)
-- **LiDAR**: YDLIDAR X2 2D 360° scanning LiDAR (`/scan`, `laser_frame`)
-- **Flight Controller**: Physical YARI FMU v6X.x running PX4 v1.17.0 via USB (`/dev/serial/by-id/usb-YARI_YARI_FMU_v6X.x_0-if00`)
-- **FCU Middleware**: MAVROS 2.16.0 (`ros-jazzy-mavros`, `ros-jazzy-mavros-msgs`)
-- **Retired Perception**: Intel RealSense D455 depth camera and OpenVINS stereo VIO have been retired from the active architecture and archived under `archive/retired_depth_camera/`.
+| Component | Hardware / Interface | Status |
+|---|---|---|
+| **Companion Computer** | Raspberry Pi 5 (Ubuntu 24.04.5 ARM64, ROS 2 Jazzy) | Active |
+| **Flight Controller** | YARI FMU v6X.x (`PX4 v1.17.0`, `SYS_AUTOSTART=4014` Quadrotor X) | Active (bench/telemetry verified) |
+| **FCU Middleware** | MAVROS `2.16.0` over USB (`/dev/serial/by-id/usb-YARI_YARI_FMU_v6X.x_0-if00`) | Active |
+| **RC Link** | FlySky FS-i6 TX/RX (`RC_CHAN_CNT=8`, `RSSI=40`) | Active (CH5 verified disarmed) |
+| **Altitude Sensor** | Onboard FC Barometer (`EKF2_HGT_REF=1`) | Active (V1 vertical EKF) |
+| **Power System** | 4S `5200 mAh` LiPo (`16.8 V` full, `14.8 V` empty, `BAT1_SOURCE=0`) | Active (under-load sag pending) |
+| **Propulsion** | 4x Motors & ESCs (`CA_ROTOR_COUNT=4`, `PWM 1000–2000 us`) | Hardware present (hover thrust uncalibrated) |
+| **2D LiDAR** | YDLIDAR X2 360° (`/scan`, `laser_frame`) | Deferred for V1 (tabletop SLAM only; unmounted on drone) |
+| **1D LiDAR** | TF02-Pro | Deferred (not integrated in V1) |
+| **Depth Camera / VIO** | Intel RealSense D455 & OpenVINS | Retired (`archive/retired_depth_camera/`) |
 
-## Software Architecture
+## System & Communication Architecture
 
 ```mermaid
 flowchart LR
-    L["YDLIDAR X2 (/scan)"] --> ICP["RTAB-Map ICP Odometry (/odom_icp + TF odom -> base_link)"]
-    ICP --> SLAM["SLAM Toolbox (/map + TF map -> odom)"]
-    SLAM --> EXP["nidar_frontier_exploration (Frontier + A* + /cmd_vel)"]
-    FCU["Physical YARI FMU v6X.x (PX4 v1.17.0)"] <--> MAV["MAVROS 2.16.0 (/mavros/*)"]
-    MAV --> ALT["Physical Altitude-Only Controller (COMMAND_TRANSMISSION_ENABLED = False)"]
+    subgraph Active_Verified["Active / Bench-Verified (Physical Locked)"]
+        RC["FlySky FS-i6 RC (CH5 Mode, CH6 Arm)"] -->|"RC_CHANNELS"| FCU["YARI FMU v6X.x (PX4 v1.17.0 + Baro EKF2)"]
+        FCU <-->|"MAVLink / USB (ROS_DOMAIN_ID=0)"| MAV["MAVROS 2.16.0"]
+        MAV -->|"/mavros/state, pose, vel, estimator, battery, rc/in, extended_state"| V1["Autonomous Flight V1 Supervisor (COMMAND_TRANSMISSION_ENABLED=False)"]
+        V1 -.->|"/nidar/v1_mission_status (optional)"| GCS["NIDAR GCS Telemetry"]
+    end
+
+    subgraph SITL_Validated["Simulation-Validated (Isolated ROS_DOMAIN_ID=76)"]
+        SIH["PX4 v1.17.0 SIH SITL (sihsim_quadx)"] <-->|"UDP 14540@14580"| SMAV["MAVROS SITL"]
+        SMAV <-->|"SET_ATTITUDE_TARGET (type_mask=7)"| SRUN["sitl_v1_mission_runner.py"]
+    end
+
+    subgraph Deferred_Stack["Deferred / Tabletop Only"]
+        LID["YDLIDAR X2 (/scan)"] --> ICP["RTAB-Map ICP (/odom_icp)"] --> SLAM["SLAM Toolbox (/map)"] --> EXP["nidar_frontier_exploration (/cmd_vel)"]
+    end
 ```
 
-- **Perception & Odometry**: YDLIDAR X2 publishes `/scan`; RTAB-Map `icp_odometry` computes 2D LiDAR odometry (`/odom_icp`, `odom -> base_link` TF) using `base_link -> laser_frame` (`yaw = pi`).
-- **2D SLAM**: `slam_toolbox` consumes `/scan` and `/odom_icp` to publish `/map` (`nav_msgs/OccupancyGrid`) and the `map -> odom` transform.
-- **Exploration & Path Planning**: `nidar_frontier_exploration` identifies frontiers on `/map`, plans collision-free paths with 8-connected A*, and outputs `/cmd_vel` and visualization markers.
-- **Flight Control (Separated & Safety-Locked)**:
-  - **Physical Altitude-Only Controller** (`px4_flight_tests/src/physical_altitude_control.py`, `px4_flight_tests/scripts/physical_altitude_hold_controller.py`): Targets a 1 m / 60 s altitude-hold test using PX4 onboard altitude estimation and attitude/thrust target computation (`COMMAND_TRANSMISSION_ENABLED = False` hardcoded).
-  - **SIH Simulation Controller** (`px4_flight_tests/src/`): Preserved separately for PX4 Software-in-the-Hill (SIH) testing.
+- **Physical vs. SITL Isolation**: Physical controllers (`px4_flight_tests/src/physical_altitude_control.py`, `autonomous_flight_v1.py`) enforce a hardcoded `COMMAND_TRANSMISSION_ENABLED = False` lock, create zero MAVROS setpoint publishers, and reject `127.0.0.1:14540` / `ROS_DOMAIN_ID=76`. Isolated SITL testing runs exclusively via `px4_flight_tests/scripts/sitl_v1_mission_runner.py` in `ROS_DOMAIN_ID=76` using `px4_flight_tests/config/sitl_baro_altitude_hold_10s.json`.
+
+## Autonomous Flight V1 Mission & Control Architecture
+
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE
+    IDLE --> READY: Estimator/Battery/RC OK + MANUAL seen + z_origin captured
+    READY --> AUTO_REQUESTED: Armed + deliberate MANUAL -> AUTO (CH5)
+    AUTO_REQUESTED --> TAKEOFF: OFFBOARD active + stream ready
+    TAKEOFF --> STABILIZE: |z_rel - 1.0m| <= 0.20m
+    STABILIZE --> HOVER: |vz| <= 0.15m/s for 0.5s
+    HOVER --> LAND: 10.0s continuous hover
+    LAND --> COMPLETE: ON_GROUND (landed_state=1) + PX4 disarm
+    READY --> ABORT: Baro drift > guard
+    AUTO_REQUESTED --> ABORT: Takeover / timeout / disarm
+    TAKEOFF --> ABORT: Fault / envelope / mode change
+    STABILIZE --> ABORT: Fault / stabilize timeout
+    HOVER --> ABORT: Tolerance > ±0.20m / fault
+    LAND --> ABORT: Fault / ceiling / timeout
+```
+
+- **Control Interface**: PX4 `OFFBOARD` attitude + collective thrust (`/mavros/setpoint_raw/attitude` -> `SET_ATTITUDE_TARGET`, `type_mask=7` ignoring body rates, level quaternion + barometer-backed vertical PID thrust). Native `AUTO.MISSION` is not used because indoor horizontal position (`POS_HORIZ_REL`) is invalid without GPS/VIO/LiDAR.
+- **RC Channel Configuration (V1)**:
+  - `CH1–CH4`: Standard flight controls (Roll, Pitch, Throttle, Yaw; **note**: CH4 rests at `1549–1551 us` vs `RC4_TRIM=1534`, requiring recalibration before flight).
+  - `CH5` (`RC_MAP_FLTMODE=5`): `MANUAL` (`1000–1001 us`) / `AUTO` (`OFFBOARD`, `1500–1501 us`) / `LAND` (`AUTO.LAND`, `2000–2001 us`).
+  - `CH6` (`RC_MAP_ARM_SW=6`): `ARM` / `DISARM` (manual arming only).
+  - `CH7–CH8`: Unused (`RC_MAP_KILL_SW=0`, `CBRK_FLIGHTTERM=121212` unchanged).
+- **Safety & Anti-Repeat**: Prevents takeoff if started with CH5 already in `AUTO`, rejects `AUTO` while disarmed, requires `STABILIZE` before starting the 10 s hover timer, confirms touchdown via PX4 `LANDED_STATE_ON_GROUND` + PX4-managed disarm (`COM_DISARM_LAND=2.0 s`), and locks `COMPLETE` against automatic repetition.
 
 ## PX4 Flight Tests
 
-Dedicated flight-test scripts, configs, unit tests, and verification reports live in `px4_flight_tests/`, keeping physical YARI altitude-only control isolated from SIH simulation code and from the LiDAR SLAM/exploration stack.
+Dedicated flight-test scripts, configs, unit tests, and verification logs live in `px4_flight_tests/`:
+- `src/physical_altitude_control.py` & `scripts/physical_altitude_hold_controller.py`: Locked physical altitude-only controller (`COMMAND_TRANSMISSION_ENABLED = False`).
+- `src/autonomous_flight_v1.py` & `scripts/autonomous_flight_v1_node.py`: Autonomous Flight V1 state machine, RC CH5 trigger, and barometer-only telemetry/simulation runner (`config/baro_altitude_hold_10s.json`).
+- `scripts/sitl_v1_mission_runner.py` & `config/sitl_baro_altitude_hold_10s.json`: Isolated PX4 v1.17.0 SIH SITL runner (`ROS_DOMAIN_ID=76`).
+- `src/position_hold_3d.py` & `scripts/position_hold_3d_node.py`: Separate offline 3D position-hold controller (`COMMAND_TRANSMISSION_ENABLED = False`).
 
-## LiDAR SLAM
+## Simulation & Flight Validation
 
-- Driver: `ydlidar_ros2_driver` publishing `/scan` on `laser_frame`.
-- Static TF: `base_link -> laser_frame` (`yaw = 3.14159265` rad).
-- Odometry: `rtabmap_odom` (`icp_odometry`) publishing `/odom_icp` and `odom -> base_link`.
-- Mapping: `slam_toolbox` (`async_slam_toolbox_node`) configured by `config/nidar_slam_icp_tabletop.yaml`, publishing `/map` and `map -> odom`.
-- Launch scripts: `scripts/start_nidar_lidar_icp_slam.sh` and `scripts/start_nidar_lidar_icp_tabletop.sh`.
+> [!NOTE]
+> All autonomous flight results below were recorded in **PX4 v1.17.0 SIH SITL (`sihsim_quadx`, `ROS_DOMAIN_ID=76`)** or offline tests — **not** physical autonomous flight.
 
-## Autonomous Frontier Exploration
+### Automated Testing
+- `px4_flight_tests/tests/`: **`100 passed in 1.95s`** (`0` failed, `0` skipped) covering V1 state machine, RC trigger, hover timing, touchdown/disarm, failsafes, physical safety locks, and 3D position-hold logic.
+- `py_compile` & `git diff --check`: **PASS**.
 
-- ROS 2 package: `ros2_ws/src/nidar_frontier_exploration` (`exploration_node`).
-- Subscribes to `/map` (`nav_msgs/OccupancyGrid`) and TF (`map -> base_link`).
-- Detects frontier clusters, selects targets, runs 8-connected A* with obstacle inflation, and publishes `/cmd_vel` (`geometry_msgs/Twist`) plus RViz markers.
+### Nominal PX4 SIH SITL Mission Results (Three Consecutive Runs)
+
+| Mission | Target Altitude | Peak Altitude | Hover Duration | Landing | Disarm | Final State |
+|---|---:|---:|---:|---|---|---|
+| Mission 1 (`sitl_v1_mission_20261227_183028`) | 1.0 m | 1.1151 m | 10.005 s | PASS (`landed_state=1`) | PASS (`armed=False`) | `COMPLETE` |
+| Mission 2 (`sitl_v1_mission_20261227_183114`) | 1.0 m | 1.1195 m | 10.016 s | PASS (`landed_state=1`) | PASS (`armed=False`) | `COMPLETE` |
+| Mission 3 (`sitl_v1_mission_20261227_183200`) | 1.0 m | 1.1426 m | 10.011 s | PASS (`landed_state=1`) | PASS (`armed=False`) | `COMPLETE` |
+
+Average peak altitude: `1.126 m`; average hover duration: `10.011 s`; confirmed touchdown and PX4-managed disarming in all three runs.
+
+### GPS-Denied & Failsafe Validation (PX4 SIH SITL)
+
+| Scenario | Peak Alt | Hover | Final State | Outcome & Observations |
+|---|---:|---:|---|---|
+| **GPS-Denied Mission (`EKF2_GPS_CTRL=0`)** | 1.123 m | 10.011 s | `COMPLETE` | `PASS` — Completed takeoff, 10 s hover, `AUTO.LAND`, touchdown (`z_rel=-0.166 m` baro drift), and PX4 disarm. |
+| **CH5 Pilot Takeover (`MANUAL`)** | 1.1639 m | 0.0 s | `ABORT` | `PASS` — Immediate `pilot_rc_takeover:MANUAL`; PX4 exited `OFFBOARD` -> `MANUAL`. |
+| **OFFBOARD Communication Loss** | 1.0902 m | 2.502 s | `ABORT` | Supervisor aborted (`unexpected_mode_change:AUTO.RTL`); PX4 descended and landed (`landed_state=1`). Note: SITL defaulted to `AUTO.RTL`, whereas physical YARI uses `COM_OBL_RC_ACT=4` (`AUTO.LAND` -> `DESCEND` fallback). |
+| **Estimator / Sensor / Restart Faults** | — | — | `ABORT` | Verified in `test_autonomous_flight_v1.py` (stale telemetry, invalid estimator, `dt_s` stall, startup-in-`AUTO`, non-repeat `COMPLETE`). |
+
+![PX4 SIH SITL Nominal Missions](docs/assets/sitl_v1_nominal_missions.png)
+![PX4 SIH SITL GPS-Denied and Failsafe Scenarios](docs/assets/sitl_v1_gps_denied_and_failsafe.png)
+
+## LiDAR SLAM (Deferred for V1)
+
+- Driver: `ydlidar_ros2_driver` publishing `/scan` on `laser_frame` (not mounted on airframe; `config/nidar_lidar_mount.yaml` has `measured: false`).
+- Odometry & Mapping: `rtabmap_odom` (`icp_odometry` -> `/odom_icp`) + `slam_toolbox` (`config/nidar_slam_icp_tabletop.yaml` -> `/map`), launched via `scripts/start_nidar_lidar_icp_tabletop.sh`.
+
+## Autonomous Frontier Exploration (Deferred for V1)
+
+- ROS 2 package: `ros2_ws/src/nidar_frontier_exploration` (`exploration_node`), computing frontier targets and 8-connected A* paths on `/map` and publishing `/cmd_vel` (`5 passed` in `test_exploration_planner.py`).
 
 ## Startup Instructions
 
-### LiDAR ICP Odometry + SLAM Toolbox
-```bash
-source /opt/ros/jazzy/setup.bash
-source ros2_ws/install/setup.bash
-./scripts/start_nidar_lidar_icp_tabletop.sh
-```
-
-### Frontier Exploration Node
-```bash
-source /opt/ros/jazzy/setup.bash
-source ros2_ws/install/setup.bash
-ros2 run nidar_frontier_exploration exploration_node
-```
-
-### Physical YARI Altitude Controller Unit Tests (Offline)
+### Run V1 Unit Tests & Synthetic Simulation (Offline)
 ```bash
 source /opt/ros/jazzy/setup.bash
 cd px4_flight_tests && python3 -m pytest tests/ -q
+python3 scripts/autonomous_flight_v1_node.py --mode simulation
 ```
 
-## Project Status
+### Run V1 Telemetry-Only Check on Disarmed Physical YARI (`ROS_DOMAIN_ID=0`)
+```bash
+source /opt/ros/jazzy/setup.bash
+ros2 launch mavros px4.launch fcu_url:=/dev/serial/by-id/usb-YARI_YARI_FMU_v6X.x_0-if00:115200
+python3 px4_flight_tests/scripts/autonomous_flight_v1_node.py --mode telemetry-only --duration 15.0
+```
 
-- **Implemented & Offline Tested**:
-  - LiDAR-only SLAM (`ydlidar_ros2_driver` + `rtabmap_odom` + `slam_toolbox`) and `nidar_frontier_exploration` package.
-  - Physical YARI 1 m / 60 s altitude-only controller (`px4_flight_tests/src/physical_altitude_control.py`) with fail-closed command gating, descent/touchdown handling, timer-stall protection, and `COMMAND_TRANSMISSION_ENABLED = False` (57 tests passing in `px4_flight_tests/tests/` as of STEP 36.50).
-- **Bench & Telemetry Verified**:
-  - CH5 mode switching and RC link bench verified.
-  - STEP 36.46 telemetry-only integration with physical YARI FMU v6X.x via MAVROS 2.16.0 passed (FCU disarmed, propellers removed, zero setpoints transmitted).
-- **Simulation Tested**:
-  - SIH altitude-hold simulation controller preserved in `px4_flight_tests/`.
-- **Not Yet Validated**:
-  - Physical 1 m flight test has **not** been executed (`COMMAND_TRANSMISSION_ENABLED = False` remains locked).
-  - Hover thrust (`MPC_THR_HOVER` / physical thrust characterization) is uncalibrated.
-  - Horizontal position hold is unavailable (no VIO, optical flow, or GPS active).
-  - LiDAR `/odom_icp` is not yet fused into PX4 EKF2.
+## Known Limitations & Physical Flight Blockers
+
+Physical autonomous flight remains **NO-GO** (`COMMAND_TRANSMISSION_ENABLED = False`) due to:
+1. **Hover-thrust uncalibrated**: `hover_thrust_reference = 0.50` (`hover_thrust_calibrated = false`), and under-load 4S battery sag is unmeasured.
+2. **CH4 yaw trim offset**: CH4 rests at `1549–1551 us` vs `RC4_TRIM = 1534` (requires RC recalibration before flight).
+3. **No horizontal position hold**: Barometer-only flight indoors (`POS_HORIZ_REL = 0`, `CONST_POS_MODE = 1`) will drift laterally; `AUTO.LAND` falls back to unpositioned `DESCEND` (`0.7 m/s`). Requires a netted/tethered indoor containment area.
+4. **No dedicated kill switch**: `RC_MAP_KILL_SW = 0` (`CBRK_FLIGHTTERM = 121212`); emergency recovery relies on CH5 `MANUAL` / `AUTO.LAND` and CH6 `DISARM` after landing.
+
+See [docs/physical_1m_altitude_test_readiness.md](docs/physical_1m_altitude_test_readiness.md) for the full preflight checklists and engineering readiness audit.
 
 ## Repository Layout
 
-- `config/` — Active SLAM Toolbox and LiDAR configuration (`nidar_slam_icp_tabletop.yaml`, etc.)
-- `docs/` — Architecture, hardware, setup, and MAVROS/PX4 documentation
-- `px4_flight_tests/` — Physical altitude-only controller, SIH simulation controller, configs, unit tests, and verification logs
-- `ros2_ws/src/nidar_frontier_exploration/` — Frontier detection, A* planner, and exploration ROS 2 package
-- `script/` — Active mission and utility scripts (`nidar_fc.sh`, `nidar_lawnmower_mission.py`, `nidar_square_mission.py`, `start_lidar_view.sh`)
-- `scripts/` — LiDAR ICP odometry and SLAM startup scripts
-- `archive/retired_depth_camera/` — Retired RealSense D455, OpenVINS, and stereo VIO scripts/docs (protected by `archive/COLCON_IGNORE`)
+- `config/` — Active LiDAR & SLAM Toolbox configurations (`nidar_slam_icp_tabletop.yaml`, `nidar_x2_drone.yaml`, `nidar_lidar_mount.yaml`)
+- `docs/` — Architecture, readiness (`physical_1m_altitude_test_readiness.md`), localization, MAVROS/PX4 docs, and `docs/assets/` SITL plots
+- `px4_flight_tests/` — Autonomous Flight V1, physical altitude-only controller, SIH SITL runner, configs, tests, and logs
+- `ros2_ws/src/nidar_frontier_exploration/` — Frontier detection & A* exploration ROS 2 package
+- `script/` & `scripts/` — Mission utilities and LiDAR SLAM startup scripts
+- `archive/retired_depth_camera/` — Retired RealSense D455 & OpenVINS files (`archive/COLCON_IGNORE`)
 
 ## Roadmap
 
-1. Characterize physical YARI hover thrust safely and calibrate `MPC_THR_HOVER`.
-2. Execute controlled physical 1 m / 60 s altitude-hold flight test once safety sign-off and transmission gating are explicitly approved.
-3. Evaluate fusing `/odom_icp` (LiDAR odometry) into PX4 EKF2 for horizontal stabilization.
-4. Integrate `nidar_frontier_exploration` `/cmd_vel` outputs with PX4 offboard velocity/position control for autonomous indoor exploration.
+1. Recalibrate CH4 RC trim (`1500 ± 5 us`) and characterize physical hover thrust + battery sag via a brief tethered `MANUAL` hover check.
+2. Obtain human safety sign-off for a netted/tethered physical Autonomous Flight V1 test.
+3. Measure `base_link -> laser_frame` (`config/nidar_lidar_mount.yaml`) and evaluate `/odom_icp` -> PX4 EKF2 (`EKF2_EV_CTRL`) for horizontal position hold.
+4. Integrate `nidar_frontier_exploration` `/cmd_vel` outputs with PX4 offboard control for indoor autonomous exploration.
