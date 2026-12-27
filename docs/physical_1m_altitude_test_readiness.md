@@ -264,3 +264,39 @@ To reach a controlled 1.0 m altitude-only test as soon as responsibly possible *
   - **GPS-Denied PX4 SITL**: **GO (PASS)**
   - **Indoor Failsafe Recovery**: **CONDITIONAL (SITL takeover & landing verified; physical `COM_OBL_RC_ACT=4` `DESCEND` drift requires containment)**
   - **Physical Autonomous Flight**: **NO-GO**
+
+## 20. Repository Sync, CH4 Measurement & Physical Pre-Flight Review
+
+- **GitHub Synchronization**: Pushed `6c7cbff`, `fbe8a4f`, `b31e7b4` cleanly to `origin/main` (`06aa35c..b31e7b4`).
+- **CH4 Post-Adjustment Measurement (Read-Only, Disarmed)**:
+  - Observed `/mavros/rc/in` (`80` samples, `RSSI=40`, `mode='MANUAL'`, `armed=False`): `CH4 = 1548–1549 us` (isolation verified: `CH1=1498–1499`, `CH2=1502–1503`, `CH3=1000–1001`, `CH5=1000–1001`, `CH6=900–901`, `CH7/8=1500–1501`).
+  - **Status**: **NOT YET RESOLVED** — `1548–1549 us` remains `+14–15 us` above `RC4_TRIM=1534.0` (`> 10 us` deadzone). Ensure FS-i6 subtrim change is saved (long-press `CANCEL`) to reach `1500 ± 5 us` and/or run PX4 RC calibration.
+- **SITL `AUTO.RTL` vs. Physical `AUTO.LAND`/`DESCEND`**:
+  - SITL defaults `COM_OBL_RC_ACT=0` (`Position mode` -> `AUTO.RTL` fallback). Physical YARI has `COM_OBL_RC_ACT=4` (`Land mode`, `COM_OF_LOSS_T=1.0 s`), which commands `AUTO.LAND` -> unpositioned `DESCEND` (`0.7 m/s`) indoors (`POS_HORIZ_REL=0`).
+- **Hover-Thrust, Battery Sag & Containment**:
+  - Physical flight requires tethered/netted indoor containment, CH5 `MANUAL`/`AUTO.LAND` pilot takeover readiness, and a brief tethered `MANUAL` hover check to calibrate `hover_thrust_reference`, `MPC_THR_HOVER`, and verify 4S voltage `>= 14.8 V` under load.
+- **Physical GO / NO-GO**: **NO-GO** (`COMMAND_TRANSMISSION_ENABLED = False`).
+
+## 21. Final Physical Pre-Flight Readiness Validation (QGC RC Calibrated)
+
+- **QGC RC Recalibration Verified (Read-Only, Disarmed, Props Removed)**:
+  - Live `/mavros/rc/in` (`80` samples, `RSSI=40`, `mode='MANUAL'`, `armed=False`):
+    - `CH1` (Roll): `1497–1498 us`
+    - `CH2` (Pitch): `1503–1504 us`
+    - `CH3` (Throttle): `1000–1001 us`
+    - `CH4` (Yaw): **`1550–1551 us`**
+    - `CH5` (Mode, `RC_MAP_FLTMODE=5`): `1000–1001 us` (`MANUAL`)
+    - `CH6` (Arm, `RC_MAP_ARM_SW=6`): `900–901 us` (`DISARM`)
+    - `CH7–CH8`: `1500–1501 us` (unused; `RC_MAP_KILL_SW=0`)
+  - Calibrated PX4 Parameters (`/mavros/param` pull): `RC4_MIN = 1051.0`, **`RC4_TRIM = 1551.0`**, `RC4_MAX = 2000.0` (`|CH4_rest - RC4_TRIM| <= 1.0 us`, within PX4 default `10 us` deadzone -> **PASS**).
+- **YARI-Mirrored SITL Failsafe Check (`COM_OBL_RC_ACT=4`, `EKF2_GPS_CTRL=0`, `COM_ARM_WO_GPS=1`)**:
+  - Runtime parameter mirror confirmed (`COM_OBL_RC_ACT=4`, `EKF2_GPS_CTRL=0`, `COM_ARM_WO_GPS=1`).
+  - SITL arming in `MANUAL` without an active `/mavros/manual_control/send` stream was rejected by PX4 `COM_RC_IN_MODE` (`sitl_v1_offboard_loss_20261227_191448.json`), so live YARI-mirrored `COM_OBL_RC_ACT=4` (`AUTO.LAND -> DESCEND`) remains source-verified (`commander_params.c:356-369`, `failsafe.cpp`) alongside SITL `AUTO.RTL` landing (`sitl_v1_offboard_loss_20261227_184309.json`, `landed_state=1`).
+- **Final Physical Flight Readiness Checklist**:
+  - [x] QGC RC recalibration & CH4 trim (`RC4_TRIM = 1551.0` matching `1550–1551 us`).
+  - [x] CH5 `MANUAL` / `OFFBOARD` / `AUTO.LAND` verified disarmed & CH6 `ARM`/`DISARM` isolated.
+  - [x] Autonomous Flight V1 software (`100 passed`), nominal SITL (3/3 `COMPLETE`), GPS-denied SITL (`COMPLETE`), and `COMMAND_TRANSMISSION_ENABLED = False`.
+  - [ ] Physical hover-thrust & under-load 4S battery-sag characterization (tethered `MANUAL` hover `10–20 cm`, `3–5 s`, logging throttle & `/mavros/battery >= 14.8 V`).
+  - [ ] Protected / netted / soft-tethered indoor containment for horizontal drift (`POS_HORIZ_REL=0`, `AUTO.LAND -> DESCEND` fallback).
+  - [ ] Explicit human safety approval to unlock `COMMAND_TRANSMISSION_ENABLED`.
+- **Physical GO / NO-GO Assessment**: **NO-GO for Physical Autonomous Flight** (`COMMAND_TRANSMISSION_ENABLED = False`).
