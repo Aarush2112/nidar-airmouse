@@ -134,9 +134,9 @@ def run_sitl_scenario(scenario: str, log_dir: str, max_s: float = 55.0) -> dict:
                 param_cli.call_async(ParamSet.Request(param_id="COM_OBL_RC_ACT", value=ParamValue(integer_value=4, real_value=0.0)))
                 no_horiz_param_sent = True
 
-            if scenario == "takeover":
+            if scenario in ("takeover", "offboard_loss"):
                 mc = ManualControl()
-                mc.x, mc.y, mc.z, mc.r = 0.0, 0.0, 500.0, 0.0
+                mc.x, mc.y, mc.z, mc.r = 0.0, 0.0, 0.0, 0.0
                 man_pub.publish(mc)
 
             if sup.state == MissionV1State.AUTO_REQUESTED and not offboard_sent and mode_cli.service_is_ready():
@@ -211,6 +211,9 @@ def run_sitl_scenario(scenario: str, log_dir: str, max_s: float = 55.0) -> dict:
             "hover_timer_s": round(sup.hover_elapsed_s, 3),
             "max_rel_altitude_m": max(alts) if alts else None,
             "post_fault_px4_modes": observed_post_fault_modes,
+            "final_px4_mode": samples["state"][0].mode if "state" in samples else None,
+            "final_armed": bool(samples["state"][0].armed) if "state" in samples else None,
+            "final_landed_state": int(samples["extended_state"][0].landed_state) if "extended_state" in samples else None,
             "physical_command_transmission_enabled": COMMAND_TRANSMISSION_ENABLED,
             "events": sup.events,
             "record_count": len(sup.records),

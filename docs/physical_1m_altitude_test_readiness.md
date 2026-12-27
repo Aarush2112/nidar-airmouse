@@ -300,3 +300,20 @@ To reach a controlled 1.0 m altitude-only test as soon as responsibly possible *
   - [ ] Protected / netted / soft-tethered indoor containment for horizontal drift (`POS_HORIZ_REL=0`, `AUTO.LAND -> DESCEND` fallback).
   - [ ] Explicit human safety approval to unlock `COMMAND_TRANSMISSION_ENABLED`.
 - **Physical GO / NO-GO Assessment**: **NO-GO for Physical Autonomous Flight** (`COMMAND_TRANSMISSION_ENABLED = False`).
+
+## 22. YARI-Mirrored SITL Failsafe & Hover Characterization Preparation
+
+- **YARI-Mirrored SITL Failsafe Validation (`sitl_v1_offboard_loss_20261227_191942.json`)**:
+  - **Root cause of earlier SITL arming block**: `ManualControl.z` was `500.0` (mid-throttle) instead of `0.0` (zero throttle); setting `z=0.0` enabled clean `MANUAL` arming with `EKF2_GPS_CTRL=0`, `COM_ARM_WO_GPS=1`, `COM_OBL_RC_ACT=4`.
+  - **Verified In-Flight Recovery**: Climbed to `max_z = 1.1186 m`, hovered `2.643 s`, injected `offboard_loss` -> PX4 transitioned **`OFFBOARD -> AUTO.LAND`**, supervisor entered `ABORT` (`unexpected_mode_change:AUTO.LAND`), PX4 descended, confirmed `final_landed_state = 1` (`ON_GROUND`), and automatically disarmed (`final_armed = False`).
+- **Telemetry-Only Hover Characterization Utility**:
+  - Created `px4_flight_tests/scripts/hover_characterization_logger.py` (`20 Hz` read-only logging of `/mavros/state`, `/mavros/battery`, `/mavros/rc/in` CH3, `/mavros/local_position/*`, `/mavros/extended_state`; `COMMAND_TRANSMISSION_ENABLED = False`, zero publishers).
+  - Verified on disarmed physical YARI (`hover_char_20261227_192014.json`): `121` samples in `6 s`, `min_v = 23.656 V`, `hover_samples = 0`.
+- **Final Safety & Human Approval Checklist**:
+  - [x] `COMMAND_TRANSMISSION_ENABLED = False` hardcoded and verified.
+  - [x] QGC CH4 RC trim (`RC4_TRIM = 1551.0` matching `1550–1551 us`), CH5 (`MANUAL`/`OFFBOARD`/`AUTO.LAND`), CH6 (`ARM`/`DISARM`).
+  - [x] Nominal SITL (3/3 `COMPLETE`), GPS-denied SITL (`COMPLETE`), CH5 takeover (`MANUAL`), and YARI-mirrored `offboard_loss` (`AUTO.LAND -> ON_GROUND -> disarmed`).
+  - [ ] Supervised tethered `MANUAL` hover characterization using `hover_characterization_logger.py` (with actual flight battery; note `min_battery_voltage_v = 14.8 V` is configured for 4S `5200 mAh`).
+  - [ ] Netted/soft-tethered indoor containment + independent physical height marker (`1.0 m`) + barometer drift awareness.
+  - [ ] Explicit human safety sign-off before unlocking `COMMAND_TRANSMISSION_ENABLED`.
+- **Final Physical GO / NO-GO**: **NO-GO for Physical Autonomous Flight** (Software & SITL **GO**; Physical Flight **NO-GO** until hover characterization, containment, and human approval).

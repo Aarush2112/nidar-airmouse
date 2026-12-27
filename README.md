@@ -82,7 +82,7 @@ Dedicated flight-test scripts, configs, unit tests, and verification logs live i
 > All autonomous flight results below were recorded in **PX4 v1.17.0 SIH SITL (`sihsim_quadx`, `ROS_DOMAIN_ID=76`)** or offline tests — **not** physical autonomous flight.
 
 ### Automated Testing
-- `px4_flight_tests/tests/`: **`100 passed in 1.95s`** (`0` failed, `0` skipped) covering V1 state machine, RC trigger, hover timing, touchdown/disarm, failsafes, physical safety locks, and 3D position-hold logic.
+- `px4_flight_tests/tests/`: **`101 passed`** (`0` failed, `0` skipped) covering V1 state machine, RC trigger, hover timing, touchdown/disarm, failsafes, hover-characterization summary, physical safety locks, and 3D position-hold logic.
 - `py_compile` & `git diff --check`: **PASS**.
 
 ### Nominal PX4 SIH SITL Mission Results (Three Consecutive Runs)
@@ -101,7 +101,7 @@ Average peak altitude: `1.126 m`; average hover duration: `10.011 s`; confirmed 
 |---|---:|---:|---|---|
 | **GPS-Denied Mission (`EKF2_GPS_CTRL=0`)** | 1.123 m | 10.011 s | `COMPLETE` | `PASS` — Completed takeoff, 10 s hover, `AUTO.LAND`, touchdown (`z_rel=-0.166 m` baro drift), and PX4 disarm. |
 | **CH5 Pilot Takeover (`MANUAL`)** | 1.1639 m | 0.0 s | `ABORT` | `PASS` — Immediate `pilot_rc_takeover:MANUAL`; PX4 exited `OFFBOARD` -> `MANUAL`. |
-| **OFFBOARD Communication Loss** | 1.0902 m | 2.502 s | `ABORT` | Supervisor aborted (`unexpected_mode_change:AUTO.RTL`); PX4 descended and landed (`landed_state=1`). Note: SITL defaulted to `AUTO.RTL`, whereas physical YARI uses `COM_OBL_RC_ACT=4` (`AUTO.LAND` -> `DESCEND` fallback). |
+| **OFFBOARD Communication Loss** | 1.1186 m | 2.643 s | `ABORT` | `PASS` (YARI-mirrored `COM_OBL_RC_ACT=4`, `EKF2_GPS_CTRL=0`) — PX4 transitioned `OFFBOARD -> AUTO.LAND`, touched down (`landed_state=1`), and auto-disarmed (`armed=False`). |
 | **Estimator / Sensor / Restart Faults** | — | — | `ABORT` | Verified in `test_autonomous_flight_v1.py` (stale telemetry, invalid estimator, `dt_s` stall, startup-in-`AUTO`, non-repeat `COMPLETE`). |
 
 ![PX4 SIH SITL Nominal Missions](docs/assets/sitl_v1_nominal_missions.png)

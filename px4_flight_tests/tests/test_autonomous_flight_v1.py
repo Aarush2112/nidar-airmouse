@@ -277,3 +277,20 @@ def test_land_phase_allows_negative_baro_drift_without_false_abort():
     sup.step(_inp(now_s=t, armed=False, px4_mode="AUTO.LAND", ch5_pwm=1500, z_m=9.20, landed_state=LANDED_STATE_ON_GROUND))
     assert sup.state == MissionV1State.COMPLETE
     assert sup.mission_completed is True
+
+
+def test_hover_characterization_summary_ignores_disarmed_ground_samples():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from hover_characterization_logger import summarize_hover_samples
+
+    samples = [
+        {"armed": False, "landed_state": 1, "ch3_norm": 0.0, "vz_m_s": 0.0, "battery_voltage_v": 16.5, "battery_current_a": 0.5},
+        {"armed": True, "landed_state": 2, "ch3_norm": 0.44, "vz_m_s": 0.05, "battery_voltage_v": 15.8, "battery_current_a": 14.0},
+        {"armed": True, "landed_state": 2, "ch3_norm": 0.46, "vz_m_s": -0.04, "battery_voltage_v": 15.7, "battery_current_a": 14.5},
+    ]
+    summary = summarize_hover_samples(samples)
+    assert summary["sample_count"] == 3
+    assert summary["hover_sample_count"] == 2
+    assert summary["estimated_hover_throttle_norm"] == 0.45
+    assert summary["min_battery_voltage_v"] == 15.7
+    assert summary["command_transmission_enabled"] is False
