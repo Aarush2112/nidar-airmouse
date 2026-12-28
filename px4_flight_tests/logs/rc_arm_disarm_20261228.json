@@ -1,0 +1,44 @@
+{
+  "timestamp_utc": "2026-12-28T07:45:34.130930+00:00",
+  "command_transmission_enabled": false,
+  "supervisor_active": false,
+  "battery_voltage_v": 23.44,
+  "rc_sample_count": 484,
+  "ch6_min_pwm": 900,
+  "ch6_max_pwm": 2101,
+  "ch6_unique_pwms": [
+    900,
+    901,
+    2100,
+    2101
+  ],
+  "state_events": [
+    {
+      "t": 4100.837,
+      "type": "state",
+      "connected": false,
+      "armed": false,
+      "mode": ""
+    },
+    {
+      "t": 4100.838,
+      "type": "state",
+      "connected": true,
+      "armed": false,
+      "mode": "CMODE(65536)"
+    },
+    {
+      "t": 4100.838,
+      "type": "state",
+      "connected": true,
+      "armed": false,
+      "mode": "MANUAL"
+    }
+  ],
+  "final_state": [
+    true,
+    false,
+    "MANUAL"
+  ],
+  "statustexts": []
+}
