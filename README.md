@@ -82,7 +82,7 @@ Dedicated flight-test scripts, configs, unit tests, and verification logs live i
 > All autonomous flight results below were recorded in **PX4 v1.17.0 SIH SITL (`sihsim_quadx`, `ROS_DOMAIN_ID=76`)** or offline tests — **not** physical autonomous flight.
 
 ### Automated Testing
-- `px4_flight_tests/tests/`: **`102 passed`** (`0` failed, `0` skipped) covering V1 state machine, RC trigger, hover timing, touchdown/disarm, failsafes, 6S battery protection, hover-characterization summary, physical safety locks, and 3D position-hold logic.
+- `px4_flight_tests/tests/`: **`107 passed`** (`0` failed, `0` skipped) covering V1 state machine, RC trigger, hover timing, touchdown/disarm, failsafes, 6S battery protection, hover-characterization summary, physical safety locks, props-off bench arm/disarm preflight gates, and 3D position-hold logic.
 - `py_compile` & `git diff --check`: **PASS**.
 
 ### Nominal PX4 SIH SITL Mission Results (Three Consecutive Runs)
@@ -130,6 +130,13 @@ python3 scripts/autonomous_flight_v1_node.py --mode simulation
 source /opt/ros/jazzy/setup.bash
 ros2 launch mavros px4.launch fcu_url:=/dev/serial/by-id/usb-YARI_YARI_FMU_v6X.x_0-if00:115200
 python3 px4_flight_tests/scripts/autonomous_flight_v1_node.py --mode telemetry-only --duration 15.0
+```
+
+### Run Supervised Props-Off Physical 3 s Arm/Disarm Bench Test (`ROS_DOMAIN_ID=0`)
+Prerequisites: **all propellers removed**, aircraft secured, QGC connected (`gcs_url:=udp://@<MAC_IP>:14550`), `MANUAL` mode, `ON_GROUND`, 6S battery `[21.6, 25.5] V`, `COMMAND_TRANSMISSION_ENABLED=False` (sends no throttle, takeoff, or flight setpoints):
+```bash
+source /opt/ros/jazzy/setup.bash && export ROS_DOMAIN_ID=0
+python3 px4_flight_tests/scripts/physical_bench_arm_disarm.py --confirm-props-off-and-secured --hold-s 3.0
 ```
 
 ## Known Limitations & Physical Flight Blockers

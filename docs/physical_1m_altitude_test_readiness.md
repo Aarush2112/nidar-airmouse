@@ -403,3 +403,14 @@ To reach a controlled 1.0 m altitude-only test as soon as responsibly possible *
   - MAVROS logged PX4 `EVENT 133277` (`commander_arm_denied_resolve_failures`: *"Arming denied: Resolve system health failures first"*).
   - `/mavros/sys_status` (`sensors_enabled=0x0201400f`, `sensors_health=0x0321883f`) showed `3D_GYRO`, `3D_ACCEL`, `3D_MAG`, `ABS_PRESSURE`, `RC_RECEIVER`, `BATTERY` all `OK`, and `bit 14 (XY_POS_CTRL)` `UNHEALTHY` (indoor no-GPS). Inspect QGroundControl Health/Arming status to identify the specific `HealthAndArmingChecks` failure without bypassing arming checks.
 - **Assessment**: **FAIL** (CH6 RC input verified `900 / 2101 us`, but physical FC arming was denied by PX4 system health check).
+
+## 29. Supervised Props-Off Software 3 s Arm/Disarm Bench Test (PASS)
+
+- **Utility**: `px4_flight_tests/scripts/physical_bench_arm_disarm.py` (reuses `BenchArmDisarmSupervisor`; requires `--confirm-props-off-and-secured`, rejects `ROS_DOMAIN_ID=76`, verifies PX4 `1.17.0` identity, `MANUAL`, `ON_GROUND`, 6S `[21.6, 25.5] V`, vertical estimator, and `COMMAND_TRANSMISSION_ENABLED=False`).
+- **Evidence Log**: `px4_flight_tests/logs/physical_bench_arm_disarm_20261228_084937.json` (with QGC connected over UDP `10.7.18.6:14550`, clearing `EVENT 6801787`).
+- **Results**:
+  - **Arming**: Accepted (`ARM` ack `success=True, result=0`).
+  - **Timed Hold**: `3.000 s` (`ARMED_HOLD` timer started only after `armed=True` was confirmed).
+  - **Disarming**: Accepted (`DISARM` ack `success=True, result=0`), `final_bench_state = COMPLETE`.
+  - **Final FCU State**: `connected=True, armed=False, mode=MANUAL`, `command_transmission_enabled=False`.
+- **Automated Tests**: **`107 passed`** (`px4_flight_tests/tests/`).

@@ -1,0 +1,53 @@
+{
+  "timestamp_utc": "2026-12-28T08:49:37.290887+00:00",
+  "command_transmission_enabled": false,
+  "preflight_reasons": [],
+  "prearm_check_ack": {
+    "success": true,
+    "result": 0
+  },
+  "final_bench_state": "COMPLETE",
+  "hold_elapsed_s": 3.0,
+  "abort_reason": null,
+  "acks": [
+    {
+      "t": 863.005,
+      "cmd": "ARM",
+      "success": true,
+      "result": 0
+    },
+    {
+      "t": 866.656,
+      "cmd": "DISARM",
+      "success": true,
+      "result": 0
+    }
+  ],
+  "events": [
+    {
+      "t": 862.993,
+      "state": "ARM_REQUESTED",
+      "detail": "mode=MANUAL"
+    },
+    {
+      "t": 863.64,
+      "state": "ARMED_HOLD",
+      "detail": "arming_confirmed_timer_started"
+    },
+    {
+      "t": 866.64,
+      "state": "DISARM_REQUESTED",
+      "detail": "hold_complete:3.000s"
+    },
+    {
+      "t": 867.643,
+      "state": "COMPLETE",
+      "detail": "disarm_confirmed"
+    }
+  ],
+  "final_fcu_state": {
+    "connected": true,
+    "armed": false,
+    "mode": "MANUAL"
+  }
+}
