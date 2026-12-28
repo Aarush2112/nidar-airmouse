@@ -327,3 +327,14 @@ def test_6s_battery_protection_rejects_4s_and_overvoltage(tmp_path):
             max_battery_voltage_v=cfg["max_battery_voltage_v"],
         )
         assert (reasons == []) is expect_ok
+
+
+def test_post_flight_analyzer_summarizes_mission_and_hover_logs():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from analyze_v1_mission_log import analyze_log
+
+    sitl_summary = analyze_log(ROOT / "logs" / "sitl_v1_mission_20261227_183028.json")
+    assert sitl_summary["log_type"] == "v1_mission"
+    assert sitl_summary["final_state"] == "COMPLETE"
+    assert sitl_summary["hover_timer_s"] >= 10.0
+    assert sitl_summary["command_transmission_enabled"] is False

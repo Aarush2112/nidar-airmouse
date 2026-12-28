@@ -1,0 +1,14 @@
+[Unit]
+Description=NIDAR AirMouse Autonomous Flight V1 (Telemetry-Only Startup Template)
+After=network.target
+
+[Service]
+Type=simple
+User=drone
+WorkingDirectory=/home/drone/Documents/NIDAR AirMouse
+ExecStart=/bin/bash "/home/drone/Documents/NIDAR AirMouse/px4_flight_tests/scripts/start_v1_mission.sh" 600.0
+ExecStop=/bin/bash "/home/drone/Documents/NIDAR AirMouse/px4_flight_tests/scripts/stop_v1_mission.sh"
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

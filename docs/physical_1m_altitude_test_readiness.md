@@ -374,3 +374,22 @@ To reach a controlled 1.0 m altitude-only test as soon as responsibly possible *
     1. **PDB Current Margin**: Combined 4-motor continuous rating (`4 × 21 A = 84 A`) exceeds the PDB's `~60 A` typical XT60 input rating (`15 A/motor` ceiling at `60 A` total), requiring under-load current monitoring during supervised hover characterization.
     2. **Pending Specs**: Exact `30A` ESC 6S voltage rating, external BEC/5V regulator ratings, power module rating, propeller size/pitch, and battery C-rating remain **NOT VERIFIED**.
 - **Physical GO / NO-GO**: **NO-GO for Physical Autonomous Flight** (`COMMAND_TRANSMISSION_ENABLED = False`).
+
+## 27. Final Physical Integration Preparation & Unified Pi Workflow
+
+- **Raspberry Pi Startup Audit**: No pre-existing `systemd` auto-start services (`nidar`/`mavros`) are installed. Added a GCS-free startup/shutdown workflow:
+  - `px4_flight_tests/scripts/start_v1_mission.sh` (launches MAVROS on `/dev/serial/by-id/usb-YARI_YARI_FMU_v6X.x_0-if00:115200` in `ROS_DOMAIN_ID=0` and runs `autonomous_flight_v1_node.py --mode telemetry-only`; verified live: `240` records at `30 Hz`, `published=0`, `COMMAND_TRANSMISSION_ENABLED=False`).
+  - `px4_flight_tests/scripts/stop_v1_mission.sh` (clean shutdown of MAVROS and V1 node).
+  - `px4_flight_tests/config/nidar-v1-mission.service` (optional `systemd` template, not installed/enabled automatically).
+- **Post-Flight & Telemetry Analysis Utility**:
+  - Added `px4_flight_tests/scripts/analyze_v1_mission_log.py` to summarize mission states, altitude min/max, hover timer, thrust min/max, landing/disarm status, and hover-characterization logs.
+- **Controller Parameters Requiring Measured Hover Characterization (`baro_altitude_hold_10s.json`)**:
+  - `hover_thrust_reference = 0.50` (`hover_thrust_calibrated = false`) — replace with measured `estimated_hover_throttle_norm` from `hover_characterization_logger.py`.
+  - `thrust_max = 0.65` — confirm `>= 0.15` headroom above measured 6S hover thrust.
+  - `kp_z = 0.25`, `ki_z = 0.02`, `kd_z = 0.15`, `integral_limit = 0.15` — tune/verify after hover thrust is characterized.
+  - `min_battery_voltage_v = 21.6` — verify loaded 6S sag stays above `21.6 V`.
+- **Concise Operator Readiness Checklist (Before Any Supervised Physical Flight)**:
+  1. Verify `30A` ESC, BEC, power module, propeller, and 6S battery C-rating specs (`NOT VERIFIED`) and cross-check `23.525 V` with a multimeter.
+  2. Prepare netted/soft-tethered indoor containment with `1.0 m` physical height marker and pilot CH5 (`MANUAL` / `AUTO.LAND`) + CH6 (`ARM` / `DISARM`) readiness.
+  3. Run `hover_characterization_logger.py --duration 30.0` during a brief supervised tethered `MANUAL` hover (`10–20 cm`, `3–5 s`) to measure hover throttle and loaded current/voltage (monitoring `~60 A` PDB rating).
+  4. Obtain explicit human safety approval before unlocking `COMMAND_TRANSMISSION_ENABLED`.
