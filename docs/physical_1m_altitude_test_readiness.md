@@ -344,3 +344,20 @@ To reach a controlled 1.0 m altitude-only test as soon as responsibly possible *
   - **NOT VERIFIED**: Motor, ESC, PDB, power module, and BEC `6S (25.2 V)` voltage ratings are not recorded in repository documentation and must be physically inspected/confirmed before arming or spinning motors.
 - **Automated Tests**: **`102 passed in 1.91s`** (`px4_flight_tests/tests/`), including `test_6s_battery_protection_rejects_4s_and_overvoltage`.
 - **Updated Physical GO / NO-GO**: **NO-GO for Physical Autonomous Flight** (`COMMAND_TRANSMISSION_ENABLED = False`).
+
+## 25. Physical Hardware Compatibility & Final Readiness Verification
+
+- **Repository Hardware Inventory Audit**:
+  - Searched all repository files, `docs/`, and `px4_flight_tests/`. **No BOM or manufacturer part numbers** exist in project records for motors, ESCs, PDB, power module, BEC/voltage regulators, or exact 6S battery pack model/C-rating.
+  - **6S (`25.2 V` max) Compatibility Matrix**:
+    - Flight Controller (`YARI FMU v6X.x`, `PX4 v1.17.0`, `BAT1_N_CELLS=6`): **Configured for 6S** (powered via power module/USB; **NOT** direct 6S VBAT).
+    - Motors, ESCs, PDB, Power Module, 5V/BEC regulators, Propellers: **NOT VERIFIED** (requires operator label/datasheet inspection to confirm `>= 6S / 25.2 V` rating).
+- **Voltage Sensing & Protection Audit**:
+  - Live `hover_characterization_logger.py` (`hover_char_20261228_071721.json`): `101` samples at `20 Hz`, `23.525 V` (`battery_voltage_in_6s_range = True`), `0.41 A`, `COMMAND_TRANSMISSION_ENABLED = False`.
+  - Independent multimeter cross-check of `23.525 V`: **NOT VERIFIED** (operator measurement required).
+  - Companion `[21.6 V, 25.5 V]` range aligns with PX4 `BAT1_V_CHARGED=4.20 V/cell` (`25.2 V`) and `BAT1_V_EMPTY=3.70 V/cell` (`22.2 V`), providing `0.6 V` loaded sag margin while rejecting `4S` (`<= 16.8 V`) and overvoltage (`> 25.5 V`).
+- **Operator Physical Confirmation Checklist (Remaining Before Flight)**:
+  - [ ] Inspect and record exact model + `>= 6S (25.2 V)` rating for motors, ESCs, PDB, power module, and BECs.
+  - [ ] Cross-check `/mavros/battery` (`23.525 V`) with a calibrated multimeter on the 6S pack.
+  - [ ] Run `hover_characterization_logger.py --duration 30.0` during a brief supervised tethered `MANUAL` hover (`10–20 cm`, `3–5 s`) inside a netted indoor area with a `1.0 m` visual height reference and CH5 `MANUAL`/`AUTO.LAND` pilot takeover readiness.
+  - [ ] Complete human safety sign-off before unlocking `COMMAND_TRANSMISSION_ENABLED`.
