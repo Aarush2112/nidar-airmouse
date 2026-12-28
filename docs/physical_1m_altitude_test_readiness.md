@@ -427,4 +427,7 @@ To reach a controlled 1.0 m altitude-only test as soon as responsibly possible *
   - Vertical PID (`kp_z = 0.25`, `ki_z = 0.02`, `kd_z = 0.15`, `integral_limit = 0.15`): verify/tune after 6S hover thrust is measured.
   - Battery protection (`6S`, `[21.6 V, 25.5 V]`, `battery_timeout_s = 4.0`): verify loaded 6S sag stays `> 21.6 V` and current stays within the PDB `~60 A` XT60 rating.
   - Readiness gates (`check_physical_readiness()`, `COMMAND_TRANSMISSION_ENABLED = False`, `ROS_DOMAIN_ID != 76`, FCU `1.17.0 / 12 / 2`): active and fail-closed.
-- **Supervised Characterization Status**: **Prepared / NOT YET EXECUTED** (no physical hover flight conducted in this session; `hover_thrust_calibrated = false`). Physical autonomous flight remains **NO-GO**.
+- **Supervised Characterization Recording (`hover_char_20261228_091758.json`, `30.0 s` @ `20 Hz`)**:
+  - **Recorded Samples**: `601` total (`connected=598`, `mode=MANUAL`, `ch3_pwm=1000`, `px4_target_thrust=0.0`, `battery=23.459–23.462 V`, `current=0.41 A`, `landed_state=1`, `COMMAND_TRANSMISSION_ENABLED=False`).
+  - **Airborne / Stable Hover Samples**: `armed=0`, `airborne_sample_count=0`, `hover_sample_count=0`, `sufficient_evidence_for_hover_estimate=False` (the aircraft did not arm or take off during the 30 s window).
+  - **Conclusion**: Insufficient evidence to estimate physical hover thrust or under-load 6S battery sag (`hover_thrust_calibrated` remains `false`). Physical autonomous flight remains **NO-GO** until a supervised `MANUAL` hover is recorded with `>= 40` valid airborne samples (`landed_state=2`).
