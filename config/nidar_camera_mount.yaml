@@ -1,0 +1,23 @@
+# NIDAR AirMouse — planned OBSBOT Meet SE camera mounting
+#
+# Documentation & TF2 gate; do not publish base_link -> camera_link until measured.
+# Once measured, set measured: true and fill finite x_m, y_m, z_m, roll_rad, pitch_rad, yaw_rad.
+
+camera_model: OBSBOT Meet SE
+usb_id: "3564:fefe"
+mounting_status: not_measured
+planned_location: forward_downward_angled_under_frame
+
+transform:
+  parent_frame: base_link
+  child_frame: camera_link
+  optical_frame: camera_optical_frame
+  measured: false
+
+  x_m: null
+  y_m: null
+  z_m: null
+
+  roll_rad: null
+  pitch_rad: null
+  yaw_rad: null

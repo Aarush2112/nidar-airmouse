@@ -115,6 +115,26 @@ Average peak altitude: `1.126 m`; average hover duration: `10.011 s`; confirmed 
 ## Autonomous Frontier Exploration (Deferred for V1)
 
 - ROS 2 package: `ros2_ws/src/nidar_frontier_exploration` (`exploration_node`), computing frontier targets and 8-connected A* paths on `/map` and publishing `/cmd_vel` (`5 passed` in `test_exploration_planner.py`).
+- Competition mission grid (`scripts/competition_mission_grid.py`): independent `15×15` (`1.0 m`) arena grid with world-to-grid transforms, BFS frontier & return-to-entry planning, survivor tagging, semantic ASCII rendering, and Rulebook 2.1 scoring (`tests/test_competition_mission.py`, offline verified).
+
+## OBSBOT Meet SE Perception & GCS Bridge (Observation-Only)
+
+- **Hardware**: OBSBOT Meet SE (`3564:fefe`), persistent path resolved from `/dev/v4l/by-id/usb-Remo_Tech_Co.__Ltd._OBSBOT_Meet_SE-video-index0`, V4L2 focus/zoom/pan/tilt locked (`focus_automatic_continuous=0`, `zoom_absolute=0`).
+- **Benchmark (`1280×720` MJPEG @ `30 FPS`)**: `/obsbot/image_raw/compressed` measured `30.08 FPS` (`42.27 Mbps`, `dt_ms` `17.6–45.1 ms`, `0` frames `> 50 ms`, `68.1%` CPU on `usb_cam_node_exe`, `111.3 MB` RSS, `49.6 °C`).
+- **ROS 2 & GCS**:
+  - `launch/obsbot_camera.launch.py` launches `usb_cam_node_exe` (`/obsbot/*`), `scripts/obsbot_health_monitor.py` (`/obsbot/health`), and `scripts/obsbot_gcs_bridge.py` (`http://0.0.0.0:8081/camera/{status,frame,video}` for `air-mouse-gcs`).
+  - `scripts/obsbot_camnav_observer.py` (observation-only, `5 Hz` compressed): CamNav-style floor-plane projection & virtual wall scan consistency (`/obsbot/vision_consistency`); never feeds PX4 or active flight control.
+  - Calibration & recording: `scripts/calibrate_obsbot_intrinsics.py` (`calibration/obsbot_meet_se_720p.yaml`, pending checkerboard capture), `config/nidar_camera_mount.yaml` (`measured: false`, TF2 gated), `scripts/record_obsbot_lidar_bag.sh`, `scripts/compare_obsbot_lidar_bag.py`.
+- **Tests**: `tests/test_obsbot_vision.py` & `tests/test_competition_mission.py` (`7 passed`).
+
+```bash
+# Launch OBSBOT Meet SE + health monitor + NIDAR-GCS HTTP/MJPEG bridge (ROS_DOMAIN_ID=0)
+source /opt/ros/jazzy/setup.bash && export ROS_DOMAIN_ID=0
+ros2 launch "/home/drone/Documents/NIDAR AirMouse/launch/obsbot_camera.launch.py"
+
+# Run observation-only CamNav-style virtual scan & LiDAR consistency observer
+python3 scripts/obsbot_camnav_observer.py --height-m 1.0
+```
 
 ## Startup Instructions
 
