@@ -393,3 +393,13 @@ To reach a controlled 1.0 m altitude-only test as soon as responsibly possible *
   2. Prepare netted/soft-tethered indoor containment with `1.0 m` physical height marker and pilot CH5 (`MANUAL` / `AUTO.LAND`) + CH6 (`ARM` / `DISARM`) readiness.
   3. Run `hover_characterization_logger.py --duration 30.0` during a brief supervised tethered `MANUAL` hover (`10–20 cm`, `3–5 s`) to measure hover throttle and loaded current/voltage (monitoring `~60 A` PDB rating).
   4. Obtain explicit human safety approval before unlocking `COMMAND_TRANSMISSION_ENABLED`.
+
+## 28. Props-Off CH6 RC Arming & Disarming Verification
+
+- **Evidence Log**: `px4_flight_tests/logs/rc_arm_disarm_20261228.json` (`484` RC samples, `battery = 23.44 V`, `COMMAND_TRANSMISSION_ENABLED = False`, `supervisor_active = False`, propellers removed).
+- **Observed CH6 PWM**: `900–901 us` (DISARM) -> `2100–2101 us` (ARM) -> `900–901 us` (DISARM) in `MANUAL` mode.
+- **Arming Result**: **DENIED by PX4** (`armed` remained `False` throughout; final state `connected=True, armed=False, mode=MANUAL`).
+- **Exact Denial Evidence**:
+  - MAVROS logged PX4 `EVENT 133277` (`commander_arm_denied_resolve_failures`: *"Arming denied: Resolve system health failures first"*).
+  - `/mavros/sys_status` (`sensors_enabled=0x0201400f`, `sensors_health=0x0321883f`) showed `3D_GYRO`, `3D_ACCEL`, `3D_MAG`, `ABS_PRESSURE`, `RC_RECEIVER`, `BATTERY` all `OK`, and `bit 14 (XY_POS_CTRL)` `UNHEALTHY` (indoor no-GPS). Inspect QGroundControl Health/Arming status to identify the specific `HealthAndArmingChecks` failure without bypassing arming checks.
+- **Assessment**: **FAIL** (CH6 RC input verified `900 / 2101 us`, but physical FC arming was denied by PX4 system health check).
