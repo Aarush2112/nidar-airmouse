@@ -361,3 +361,16 @@ To reach a controlled 1.0 m altitude-only test as soon as responsibly possible *
   - [ ] Cross-check `/mavros/battery` (`23.525 V`) with a calibrated multimeter on the 6S pack.
   - [ ] Run `hover_characterization_logger.py --duration 30.0` during a brief supervised tethered `MANUAL` hover (`10–20 cm`, `3–5 s`) inside a netted indoor area with a `1.0 m` visual height reference and CH5 `MANUAL`/`AUTO.LAND` pilot takeover readiness.
   - [ ] Complete human safety sign-off before unlocking `COMMAND_TRANSMISSION_ENABLED`.
+
+## 26. Confirmed Hardware Inventory & 6S Power-Distribution Audit
+
+- **Confirmed Components & Manufacturer References**:
+  - **Motors**: `4 × T-Motor MN3110 700KV` ([T-Motor MN3110](https://store.tmotor.com/product/mn3110-motor-navigator-type.html)) — officially rated **3S–6S LiPo**, **21 A continuous (180 s)**, **466 W** per motor.
+  - **PDB**: `3S–6S` PDB with XT60 input / `6 × XT30` outputs (likely **SwiftWing PDB-02-XT60-6XT30**, [SwiftWing Datasheet v1.2](https://swiftwingtech.io/downloads/datasheets/swiftwing-pdb-02-xt60-6xt30-power-distribution-board-datasheet-v1-2.pdf)) — **3S–6S** input, **~60 A typical XT60 input**, **no integrated voltage regulation**.
+  - **ESCs**: `4 × 30A ESCs` (exact manufacturer/model pending).
+  - **Battery & FCU**: `6S LiPo` (`BAT1_N_CELLS=6`, `23.525 V` observed), `YARI FMU v6X.x`.
+- **Voltage vs. System Compatibility**:
+  - Motors and PDB are **6S voltage-compatible** (`25.2 V`), but **complete propulsion-system compatibility is NOT VERIFIED**:
+    1. **PDB Current Margin**: Combined 4-motor continuous rating (`4 × 21 A = 84 A`) exceeds the PDB's `~60 A` typical XT60 input rating (`15 A/motor` ceiling at `60 A` total), requiring under-load current monitoring during supervised hover characterization.
+    2. **Pending Specs**: Exact `30A` ESC 6S voltage rating, external BEC/5V regulator ratings, power module rating, propeller size/pitch, and battery C-rating remain **NOT VERIFIED**.
+- **Physical GO / NO-GO**: **NO-GO for Physical Autonomous Flight** (`COMMAND_TRANSMISSION_ENABLED = False`).

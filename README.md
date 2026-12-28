@@ -11,8 +11,8 @@ Autonomous GPS-denied indoor drone platform combining **Autonomous Flight V1** (
 | **FCU Middleware** | MAVROS `2.16.0` over USB (`/dev/serial/by-id/usb-YARI_YARI_FMU_v6X.x_0-if00`) | Active |
 | **RC Link** | FlySky FS-i6 TX/RX (`RC_CHAN_CNT=8`, `RSSI=40`) | Active (CH5 verified disarmed) |
 | **Altitude Sensor** | Onboard FC Barometer (`EKF2_HGT_REF=1`) | Active (V1 vertical EKF) |
-| **Power System** | 6S `5200 mAh` LiPo (`25.2 V` full, `22.2 V` resting empty, `21.6 V` loaded min, `BAT1_N_CELLS=6`, `BAT1_SOURCE=0`) | Active (`23.575 V` observed; under-load sag pending) |
-| **Propulsion** | 4x Motors & ESCs (`CA_ROTOR_COUNT=4`, `PWM 1000–2000 us`) | Hardware present (6S rating & hover thrust unverified) |
+| **Power System** | 6S `5200 mAh` LiPo (`25.2 V` full, `22.2 V` resting empty, `21.6 V` loaded min, `BAT1_N_CELLS=6`, `BAT1_SOURCE=0`) | Active (`23.525 V` observed; pack C-rating & under-load sag pending) |
+| **Propulsion & PDB** | 4 × T-Motor MN3110 700KV (3S–6S, 21 A cont. / 466 W each); 4 × 30A ESCs; 3S–6S PDB (~60 A XT60 in, likely SwiftWing PDB-02-XT60-6XT30, no BEC) | Motors/PDB 6S-voltage rated; PDB `60 A` < `84 A` combined motor rating; ESC/BEC/PM/prop 6S specs pending |
 | **2D LiDAR** | YDLIDAR X2 360° (`/scan`, `laser_frame`) | Deferred for V1 (tabletop SLAM only; unmounted on drone) |
 | **1D LiDAR** | TF02-Pro | Deferred (not integrated in V1) |
 | **Depth Camera / VIO** | Intel RealSense D455 & OpenVINS | Retired (`archive/retired_depth_camera/`) |
@@ -135,7 +135,7 @@ python3 px4_flight_tests/scripts/autonomous_flight_v1_node.py --mode telemetry-o
 ## Known Limitations & Physical Flight Blockers
 
 Physical autonomous flight remains **NO-GO** (`COMMAND_TRANSMISSION_ENABLED = False`) due to:
-1. **Hover-thrust & 6S propulsion unverified**: `hover_thrust_reference = 0.50` (`hover_thrust_calibrated = false`), under-load 6S battery sag is unmeasured, and motor/ESC/PDB/BEC 6S (`25.2 V`) voltage ratings are not yet verified in project records.
+1. **Hover-thrust & propulsion 6S verification**: `hover_thrust_reference = 0.50` (`hover_thrust_calibrated = false`), under-load 6S battery sag is unmeasured, PDB `~60 A` typical XT60 input is below combined `84 A` 4-motor continuous rating (`4 × 21 A`), and 30A ESC / BEC / power-module / propeller 6S ratings are not yet verified. See [docs/hardware.md](docs/hardware.md).
 2. **CH4 yaw trim offset**: CH4 rests at `1549–1551 us` vs `RC4_TRIM = 1534` (requires RC recalibration before flight).
 3. **No horizontal position hold**: Barometer-only flight indoors (`POS_HORIZ_REL = 0`, `CONST_POS_MODE = 1`) will drift laterally; `AUTO.LAND` falls back to unpositioned `DESCEND` (`0.7 m/s`). Requires a netted/tethered indoor containment area.
 4. **No dedicated kill switch**: `RC_MAP_KILL_SW = 0` (`CBRK_FLIGHTTERM = 121212`); emergency recovery relies on CH5 `MANUAL` / `AUTO.LAND` and CH6 `DISARM` after landing.
