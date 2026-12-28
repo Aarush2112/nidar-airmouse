@@ -154,7 +154,7 @@ class PhysicalAltitudeHoldTests(unittest.TestCase):
                 sample_ages={"state": 0.1, "pose": 0.05, "velocity": 0.05, "estimator": 0.1, "battery": age},
                 timeouts={"state": 2.0, "pose": 0.25, "velocity": 0.25, "estimator": 2.0, "battery": cfg["battery_timeout_s"]},
                 estimator_flags=OK_FLAGS, z_value=2.3, vz_value=0.0,
-                battery_voltage_v=16.5, min_battery_voltage_v=14.8,
+                battery_voltage_v=23.6, min_battery_voltage_v=21.6, max_battery_voltage_v=25.5,
             )
             self.assertEqual(reasons == [], expect_ok)
 
@@ -183,7 +183,7 @@ class PhysicalAltitudeHoldTests(unittest.TestCase):
         snap = lambda now, z, vz, mode="MANUAL", armed=False, landed=LANDED_STATE_ON_GROUND, ext_age=0.1: TelemetrySnapshot(
             now=now, fcu_connected=True, armed=armed, mode=mode, identity=VALID_ID,
             sample_ages={"state": 0.05, "pose": 0.02, "velocity": 0.02, "estimator": 0.1, "battery": 1.0},
-            estimator_flags=OK_FLAGS, z=z, vz=vz, yaw_rad=0.0, battery_voltage_v=16.4,
+            estimator_flags=OK_FLAGS, z=z, vz=vz, yaw_rad=0.0, battery_voltage_v=23.6,
             landed_state=landed, extended_state_age_s=ext_age,
         )
 

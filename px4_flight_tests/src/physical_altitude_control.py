@@ -175,6 +175,7 @@ def check_physical_readiness(
     vz_value: float | None,
     battery_voltage_v: float | None,
     min_battery_voltage_v: float,
+    max_battery_voltage_v: float | None = None,
     require_disarmed: bool = True,
 ) -> list[str]:
     """Fail-closed readiness check for physical YARI altitude-only operation."""
@@ -208,6 +209,8 @@ def check_physical_readiness(
         reasons.append("vertical velocity vz non-finite")
     if battery_voltage_v is None or not math.isfinite(battery_voltage_v) or battery_voltage_v < min_battery_voltage_v:
         reasons.append("battery voltage missing or below minimum")
+    elif max_battery_voltage_v is not None and battery_voltage_v > max_battery_voltage_v:
+        reasons.append("battery voltage exceeds maximum (cell-count mismatch or overvoltage)")
     return reasons
 
 

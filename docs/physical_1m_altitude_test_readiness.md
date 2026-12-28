@@ -317,3 +317,30 @@ To reach a controlled 1.0 m altitude-only test as soon as responsibly possible *
   - [ ] Netted/soft-tethered indoor containment + independent physical height marker (`1.0 m`) + barometer drift awareness.
   - [ ] Explicit human safety sign-off before unlocking `COMMAND_TRANSMISSION_ENABLED`.
 - **Final Physical GO / NO-GO**: **NO-GO for Physical Autonomous Flight** (Software & SITL **GO**; Physical Flight **NO-GO** until hover characterization, containment, and human approval).
+
+## 23. Battery Discrepancy Investigation & Supervised Characterization Checklist
+
+- **Battery Discrepancy Investigated (Live Read-Only YARI Telemetry)**:
+  - Observed `BAT1_N_CELLS = 6` (changed from `4` in Dec 4 baseline), `BAT1_V_CHARGED = 4.20 V/cell`, `BAT1_V_EMPTY = 3.70 V/cell`, `BAT1_CAPACITY = 5200.0 mAh`, `BAT1_SOURCE = 0`.
+  - Live `/mavros/battery`: `voltage = 23.575 V` (`3.93 V/cell` for 6S), `current = 0.410 A`, `percentage = 0.460`.
+  - **Safety Implication**: `baro_altitude_hold_10s.json` currently sets `min_battery_voltage_v = 14.8 V` (4S threshold). If flying on **6S**, `min_battery_voltage_v` must be raised to `>= 22.2 V` (`6 * 3.70 V`) after operator confirms actual flight battery cell count and multimeter voltage accuracy.
+- **Telemetry Logger Stream Verification (`hover_characterization_logger.py`)**:
+  - Verified all 6 streams populated at `20 Hz` (`121` samples in `6 s`, `COMMAND_TRANSMISSION_ENABLED = False`, zero publishers): `/mavros/state`, `/mavros/battery`, `/mavros/rc/in`, `/mavros/local_position/pose`, `/mavros/local_position/velocity_local`, `/mavros/extended_state`.
+- **Supervised Physical Characterization Checklist (Operator)**:
+  - [ ] Confirm actual flight battery (`4S` vs `6S`) and cross-check `/mavros/battery` voltage against a calibrated multimeter.
+  - [ ] Confirm netted / soft-tethered indoor containment area with clear `1.0 m` visual height marker.
+  - [ ] Confirm pilot CH5 `MANUAL` / `AUTO.LAND` takeover readiness and CH6 `ARM`/`DISARM` operation.
+  - [ ] Power on RC transmitter (`RSSI > 0`), start `hover_characterization_logger.py --duration 30.0`, and perform a brief supervised `MANUAL` hover (`10–20 cm`, `3–5 s`) to log actual hover throttle (`CH3`) and loaded battery sag (do **not** unlock `COMMAND_TRANSMISSION_ENABLED`).
+
+## 24. Confirmed 6S Battery Architecture & Propulsion Compatibility Review
+
+- **Outdated 4S Assumptions Corrected**:
+  - Updated `baro_altitude_hold_10s.json`, `physical_altitude_hold_60s.json`, and `position_hold_3d_1m.json` to `expected_battery_cells = 6`, `min_battery_voltage_v = 21.6`, `max_battery_voltage_v = 25.5` (while keeping `sitl_baro_altitude_hold_10s.json` isolated in `ROS_DOMAIN_ID=76`).
+  - Updated `check_physical_readiness()` (`physical_altitude_control.py`), `load_baro_v1_config()` (`autonomous_flight_v1.py`), and `summarize_hover_samples()` (`hover_characterization_logger.py`) to enforce `[21.6 V, 25.5 V]` and reject 4S/overvoltage configurations.
+- **Battery Protection Engineering Basis**:
+  - YARI PX4 parameters: `BAT1_N_CELLS = 6`, `BAT1_V_CHARGED = 4.20 V/cell` (`25.2 V`), `BAT1_V_EMPTY = 3.70 V/cell` (`22.2 V`), `BAT_LOW_THR = 0.15`, `BAT_CRIT_THR = 0.10`, `BAT_EMERGEN_THR = 0.05`, `COM_LOW_BAT_ACT = 2`.
+  - Companion `min_battery_voltage_v = 21.6 V` (`3.60 V/cell` loaded) provides `0.6 V` transient sag margin below `22.2 V` resting empty while rejecting any `4S` pack (`<= 16.8 V`); `max_battery_voltage_v = 25.5 V` rejects overvoltage.
+- **Propulsion & Power Hardware 6S Compatibility**:
+  - **NOT VERIFIED**: Motor, ESC, PDB, power module, and BEC `6S (25.2 V)` voltage ratings are not recorded in repository documentation and must be physically inspected/confirmed before arming or spinning motors.
+- **Automated Tests**: **`102 passed in 1.91s`** (`px4_flight_tests/tests/`), including `test_6s_battery_protection_rejects_4s_and_overvoltage`.
+- **Updated Physical GO / NO-GO**: **NO-GO for Physical Autonomous Flight** (`COMMAND_TRANSMISSION_ENABLED = False`).

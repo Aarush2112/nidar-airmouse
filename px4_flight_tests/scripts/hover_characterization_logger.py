@@ -32,10 +32,14 @@ def summarize_hover_samples(samples: list[dict]) -> dict:
         if s.get("armed") and s.get("landed_state") != 1 and s.get("ch3_norm") is not None
         and s.get("vz_m_s") is not None and abs(s["vz_m_s"]) <= 0.15
     ]
+    min_v = round(min(voltages), 3) if voltages else None
+    max_v = round(max(voltages), 3) if voltages else None
     return {
         "sample_count": len(samples),
-        "min_battery_voltage_v": round(min(voltages), 3) if voltages else None,
-        "max_battery_voltage_v": round(max(voltages), 3) if voltages else None,
+        "expected_battery_cells": 6,
+        "min_battery_voltage_v": min_v,
+        "max_battery_voltage_v": max_v,
+        "battery_voltage_in_6s_range": (min_v is not None and 21.6 <= min_v <= max_v <= 25.5),
         "max_battery_current_a": round(max(currents), 3) if currents else None,
         "hover_sample_count": len(hover_throttles),
         "estimated_hover_throttle_norm": round(sum(hover_throttles) / len(hover_throttles), 4) if hover_throttles else None,

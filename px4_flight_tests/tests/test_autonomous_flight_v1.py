@@ -65,7 +65,7 @@ def _inp(**overrides) -> V1StepInput:
         estimator_flags=_flags(True),
         z_m=10.0,
         vz_m_s=0.0,
-        battery_voltage_v=16.0,
+        battery_voltage_v=23.6,
         ch5_pwm=1000,
         landed_state=LANDED_STATE_ON_GROUND,
     )
@@ -293,4 +293,37 @@ def test_hover_characterization_summary_ignores_disarmed_ground_samples():
     assert summary["hover_sample_count"] == 2
     assert summary["estimated_hover_throttle_norm"] == 0.45
     assert summary["min_battery_voltage_v"] == 15.7
+    assert summary["battery_voltage_in_6s_range"] is False
     assert summary["command_transmission_enabled"] is False
+
+
+def test_6s_battery_protection_rejects_4s_and_overvoltage(tmp_path):
+    import json
+    from physical_altitude_control import check_physical_readiness
+
+    cfg = load_baro_v1_config(CFG_PATH)
+    assert cfg["expected_battery_cells"] == 6
+    assert cfg["min_battery_voltage_v"] == 21.6
+    assert cfg["max_battery_voltage_v"] == 25.5
+
+    # Reject 4S config or 14.8 V threshold
+    for bad_patch in ({"expected_battery_cells": 4}, {"min_battery_voltage_v": 14.8}):
+        bad = dict(cfg)
+        bad.update(bad_patch)
+        p = tmp_path / "bad_4s.json"
+        p.write_text(json.dumps(bad))
+        with pytest.raises(ValueError):
+            load_baro_v1_config(p)
+
+    # Reject 4S voltage (16.8 V) and overvoltage (26.0 V); accept 22.0 V / 23.6 V
+    timeouts = {"state": 2.0, "pose": 0.25, "velocity": 0.25, "estimator": 2.0, "battery": 4.0, "extended_state": 1.5}
+    for v_bat, expect_ok in ((16.8, False), (21.5, False), (22.0, True), (23.6, True), (26.0, False)):
+        reasons = check_physical_readiness(
+            fcu_connected=True, armed=False, mode="MANUAL", identity=_ident(),
+            expected_firmware="1.17.0", expected_autopilot=12, expected_vehicle_type=2,
+            sample_ages=_ages(), timeouts=timeouts, estimator_flags=_flags(True),
+            z_value=0.0, vz_value=0.0, battery_voltage_v=v_bat,
+            min_battery_voltage_v=cfg["min_battery_voltage_v"],
+            max_battery_voltage_v=cfg["max_battery_voltage_v"],
+        )
+        assert (reasons == []) is expect_ok

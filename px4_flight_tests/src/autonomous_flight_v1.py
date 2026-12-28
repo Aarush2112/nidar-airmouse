@@ -89,6 +89,12 @@ def load_baro_v1_config(path: str | Path) -> dict:
         raise ValueError("altitude_target_m exceeds altitude_limit_m")
     if not (0.0 < cfg["thrust_min"] < cfg["thrust_max"] <= 1.0):
         raise ValueError("thrust bounds must satisfy 0 < thrust_min < thrust_max <= 1")
+    if cfg.get("expected_battery_cells") != 6:
+        raise ValueError("physical_yari_baro_v1 requires expected_battery_cells == 6")
+    if cfg["min_battery_voltage_v"] < 21.0:
+        raise ValueError("min_battery_voltage_v too low for 6S flight battery (must be >= 21.0 V)")
+    if cfg.get("max_battery_voltage_v", 0.0) <= cfg["min_battery_voltage_v"]:
+        raise ValueError("max_battery_voltage_v must exceed min_battery_voltage_v")
     if cfg["max_control_dt_s"] > cfg["telemetry_timeout_s"]:
         raise ValueError("max_control_dt_s must not exceed telemetry_timeout_s")
     return cfg
@@ -271,6 +277,7 @@ class AutonomousFlightV1Supervisor:
             vz_value=inp.vz_m_s,
             battery_voltage_v=inp.battery_voltage_v,
             min_battery_voltage_v=float(self.cfg["min_battery_voltage_v"]),
+            max_battery_voltage_v=self.cfg.get("max_battery_voltage_v"),
             require_disarmed=False,
         )
         comm_ok = inp.fcu_connected and rc_fresh
@@ -472,7 +479,7 @@ def run_v1_simulation(cfg_path: str | Path) -> dict:
         rec = sup.step(V1StepInput(
             now_s=now, dt_s=dt_s, fcu_connected=True, armed=armed, px4_mode=mode,
             identity=ident, sample_ages=ages, estimator_flags=flags,
-            z_m=z, vz_m_s=vz, battery_voltage_v=16.2, ch5_pwm=ch5,
+            z_m=z, vz_m_s=vz, battery_voltage_v=23.6, ch5_pwm=ch5,
             landed_state=LANDED_STATE_ON_GROUND if z <= 0.05 else 2,
         ))
 
