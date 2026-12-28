@@ -370,3 +370,26 @@ def test_hover_characterization_excludes_transients_and_separates_px4_thrust():
     assert summary["hover_loaded_mean_current_a"] == 16.5
     assert summary["battery_voltage_in_6s_range"] is True
     assert summary["command_transmission_enabled"] is False
+
+
+def test_hardware_dry_run_checks_complete_cancel_and_prevent_restart():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from autonomous_flight_v1_node import _run_dry_run_checks
+
+    cfg = load_baro_v1_config(CFG_PATH)
+    phys = {
+        "identity": _ident(),
+        "sample_ages": _ages(),
+        "estimator_flags": _flags(True),
+        "z_baro_m": 1.35,
+        "battery_voltage_v": 23.5,
+    }
+    res = _run_dry_run_checks(cfg, phys)
+    assert res["final_state"] == "COMPLETE"
+    assert 0.8 <= res["max_rel_altitude_m"] <= 1.25
+    assert res["hover_timer_s"] >= 10.0
+    assert res["mission_completed"] is True
+    assert res["restart_prevented"] is True
+    assert res["cancellation_verified"] is True
+    assert res["physical_commands_published"] == 0
+    assert res["command_transmission_enabled"] is False

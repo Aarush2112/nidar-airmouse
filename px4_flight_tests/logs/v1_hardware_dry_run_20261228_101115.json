@@ -1,0 +1,60 @@
+{
+  "timestamp_utc": "2026-12-28T10:11:15.463163+00:00",
+  "command_transmission_enabled": false,
+  "hover_thrust_calibrated": false,
+  "physical_telemetry": {
+    "fcu_connected": true,
+    "armed": false,
+    "mode": "MANUAL",
+    "identity": {
+      "firmware_version": "1.17.0",
+      "autopilot": 12,
+      "vehicle_type": 2,
+      "sysid": 1,
+      "compid": 1
+    },
+    "sample_ages": {
+      "state": 0.02,
+      "pose": 0.02,
+      "velocity": 0.02,
+      "estimator": 0.02,
+      "battery": 0.02,
+      "extended_state": 0.02,
+      "rc": 0.02
+    },
+    "estimator_flags": {
+      "attitude_status_flag": true,
+      "pos_vert_abs_status_flag": true,
+      "velocity_vert_status_flag": true
+    },
+    "z_baro_m": 2.5876,
+    "vz_baro_m_s": -0.0,
+    "battery_voltage_v": 23.29,
+    "ch5_pwm_min": 1000,
+    "ch5_pwm_max": 1001,
+    "ch5_seen_manual": true,
+    "ch5_seen_auto": false,
+    "physical_supervisor_state": "READY"
+  },
+  "simulated_mission": {
+    "final_state": "COMPLETE",
+    "states_visited": [
+      "IDLE",
+      "READY",
+      "AUTO_REQUESTED",
+      "TAKEOFF",
+      "STABILIZE",
+      "HOVER",
+      "LAND",
+      "COMPLETE"
+    ],
+    "max_rel_altitude_m": 1.0254,
+    "hover_timer_s": 10.033,
+    "mission_completed": true,
+    "restart_prevented": true,
+    "cancellation_verified": true,
+    "cancellation_reason": "pilot_rc_takeover:MANUAL",
+    "physical_commands_published": 0,
+    "command_transmission_enabled": false
+  }
+}

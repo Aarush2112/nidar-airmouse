@@ -82,7 +82,7 @@ Dedicated flight-test scripts, configs, unit tests, and verification logs live i
 > All autonomous flight results below were recorded in **PX4 v1.17.0 SIH SITL (`sihsim_quadx`, `ROS_DOMAIN_ID=76`)** or offline tests — **not** physical autonomous flight.
 
 ### Automated Testing
-- `px4_flight_tests/tests/`: **`108 passed`** (`0` failed, `0` skipped) covering V1 state machine, RC trigger, hover timing, touchdown/disarm, failsafes, 6S battery protection, hover-characterization filtering (`ch3_norm` vs PX4 collective thrust), physical safety locks, props-off bench arm/disarm preflight gates, and 3D position-hold logic.
+- `px4_flight_tests/tests/`: **`109 passed`** (`0` failed, `0` skipped) covering V1 state machine, RC trigger, hover timing, touchdown/disarm, failsafes, 6S battery protection, hover-characterization filtering (`ch3_norm` vs PX4 collective thrust), hardware-connected dry-run checks, physical safety locks, props-off bench arm/disarm preflight gates, and 3D position-hold logic.
 - `py_compile` & `git diff --check`: **PASS**.
 
 ### Nominal PX4 SIH SITL Mission Results (Three Consecutive Runs)
@@ -130,6 +130,13 @@ python3 scripts/autonomous_flight_v1_node.py --mode simulation
 source /opt/ros/jazzy/setup.bash
 ros2 launch mavros px4.launch fcu_url:=/dev/serial/by-id/usb-YARI_YARI_FMU_v6X.x_0-if00:115200
 python3 px4_flight_tests/scripts/autonomous_flight_v1_node.py --mode telemetry-only --duration 15.0
+```
+
+### Run Hardware-Connected Props-Off Autonomous Mission Dry Run (`ROS_DOMAIN_ID=0`)
+Connects read-only to the disarmed physical YARI FCU (`COMMAND_TRANSMISSION_ENABLED=False`, `hover_thrust_calibrated=false`), verifies live barometer/estimator/battery/RC telemetry, and validates the `1.0 m / 10 s` state machine, landing, cancellation, and restart prevention using a simulated 1D actuator plant (add `--wait-for-ch5` to trigger with the physical CH5 switch):
+```bash
+source /opt/ros/jazzy/setup.bash && export ROS_DOMAIN_ID=0
+python3 px4_flight_tests/scripts/autonomous_flight_v1_node.py --mode hardware-dry-run
 ```
 
 ### Run Supervised Props-Off Physical 3 s Arm/Disarm Bench Test (`ROS_DOMAIN_ID=0`)

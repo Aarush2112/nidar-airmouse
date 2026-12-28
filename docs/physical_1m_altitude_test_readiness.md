@@ -431,3 +431,16 @@ To reach a controlled 1.0 m altitude-only test as soon as responsibly possible *
   - **Recorded Samples**: `601` total (`connected=598`, `mode=MANUAL`, `ch3_pwm=1000`, `px4_target_thrust=0.0`, `battery=23.459–23.462 V`, `current=0.41 A`, `landed_state=1`, `COMMAND_TRANSMISSION_ENABLED=False`).
   - **Airborne / Stable Hover Samples**: `armed=0`, `airborne_sample_count=0`, `hover_sample_count=0`, `sufficient_evidence_for_hover_estimate=False` (the aircraft did not arm or take off during the 30 s window).
   - **Conclusion**: Insufficient evidence to estimate physical hover thrust or under-load 6S battery sag (`hover_thrust_calibrated` remains `false`). Physical autonomous flight remains **NO-GO** until a supervised `MANUAL` hover is recorded with `>= 40` valid airborne samples (`landed_state=2`).
+
+## 31. Hardware-Connected Props-Off Autonomous Mission Dry Run (PASS)
+
+- **Command**: `python3 px4_flight_tests/scripts/autonomous_flight_v1_node.py --mode hardware-dry-run` (`ROS_DOMAIN_ID=0`, `COMMAND_TRANSMISSION_ENABLED=False`, `hover_thrust_calibrated=false`).
+- **Evidence Log**: `px4_flight_tests/logs/v1_hardware_dry_run_20261228_101115.json`.
+- **Live Physical FCU Telemetry**:
+  - `fcu_connected=True`, `armed=False`, `mode=MANUAL`, `identity=1.17.0 (autopilot=12, vehicle_type=2)`.
+  - Barometer & estimator: `z_baro_m=2.5876 m`, `vz_baro_m_s=0.0 m/s`, `attitude=True`, `pos_vert_abs=True`, `velocity_vert=True`.
+  - Battery & RC: `battery_voltage_v=23.29 V`, `ch5_pwm=1000–1001 us` (`ch5_seen_manual=True`), `physical_supervisor_state=READY`.
+- **Simulated Actuator Mission Progression** (`physical_commands_published=0`):
+  - `states_visited`: `IDLE -> READY -> AUTO_REQUESTED -> TAKEOFF -> STABILIZE -> HOVER -> LAND -> COMPLETE`.
+  - `max_rel_altitude_m=1.0254 m`, `hover_timer_s=10.033 s`, `mission_completed=True`, `restart_prevented=True`, `cancellation_verified=True` (`pilot_rc_takeover:MANUAL`).
+- **Automated Tests**: **`109 passed`** (`px4_flight_tests/tests/`). Physical autonomous flight remains **NO-GO** (`COMMAND_TRANSMISSION_ENABLED=False`, `hover_thrust_calibrated=false`).
