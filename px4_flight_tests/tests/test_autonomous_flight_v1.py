@@ -338,3 +338,35 @@ def test_post_flight_analyzer_summarizes_mission_and_hover_logs():
     assert sitl_summary["final_state"] == "COMPLETE"
     assert sitl_summary["hover_timer_s"] >= 10.0
     assert sitl_summary["command_transmission_enabled"] is False
+
+
+def test_hover_characterization_excludes_transients_and_separates_px4_thrust():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from hover_characterization_logger import summarize_hover_samples
+
+    samples = [
+        # Ground disarmed (excluded)
+        {"armed": False, "landed_state": 1, "ch3_norm": 0.0, "px4_target_thrust": 0.0, "vz_m_s": 0.0, "battery_voltage_v": 25.0, "battery_current_a": 0.5, "estimator_healthy": True, "telemetry_fresh": True},
+        # Takeoff transient landed_state=3 (excluded)
+        {"armed": True, "landed_state": 3, "ch3_norm": 0.60, "px4_target_thrust": 0.58, "vz_m_s": 0.10, "battery_voltage_v": 24.1, "battery_current_a": 22.0, "estimator_healthy": True, "telemetry_fresh": True},
+        # High tilt transient (excluded)
+        {"armed": True, "landed_state": 2, "ch3_norm": 0.55, "px4_target_thrust": 0.52, "vz_m_s": 0.05, "roll_deg": 15.0, "pitch_deg": 0.0, "battery_voltage_v": 24.0, "battery_current_a": 19.0, "estimator_healthy": True, "telemetry_fresh": True},
+        # Stale telemetry (excluded)
+        {"armed": True, "landed_state": 2, "ch3_norm": 0.55, "px4_target_thrust": 0.52, "vz_m_s": 0.02, "roll_deg": 1.0, "pitch_deg": 1.0, "battery_voltage_v": 24.0, "battery_current_a": 19.0, "estimator_healthy": True, "telemetry_fresh": False},
+        # Unhealthy estimator (excluded)
+        {"armed": True, "landed_state": 2, "ch3_norm": 0.55, "px4_target_thrust": 0.52, "vz_m_s": 0.02, "roll_deg": 1.0, "pitch_deg": 1.0, "battery_voltage_v": 24.0, "battery_current_a": 19.0, "estimator_healthy": False, "telemetry_fresh": True},
+        # Two valid stable airborne hover samples (included)
+        {"armed": True, "landed_state": 2, "ch3_norm": 0.42, "px4_target_thrust": 0.39, "vfr_hud_throttle": 0.41, "vz_m_s": 0.03, "roll_deg": 1.5, "pitch_deg": -1.0, "battery_voltage_v": 23.6, "battery_current_a": 16.0, "estimator_healthy": True, "telemetry_fresh": True},
+        {"armed": True, "landed_state": 2, "ch3_norm": 0.44, "px4_target_thrust": 0.41, "vfr_hud_throttle": 0.43, "vz_m_s": -0.02, "roll_deg": -1.0, "pitch_deg": 1.0, "battery_voltage_v": 23.4, "battery_current_a": 17.0, "estimator_healthy": True, "telemetry_fresh": True},
+    ]
+    summary = summarize_hover_samples(samples)
+    assert summary["airborne_sample_count"] == 5
+    assert summary["hover_sample_count"] == 2
+    assert summary["sufficient_evidence_for_hover_estimate"] is False
+    assert summary["estimated_hover_rc_throttle_norm"] == 0.43
+    assert summary["estimated_hover_px4_thrust"] == 0.4
+    assert summary["estimated_hover_vfr_throttle"] == 0.42
+    assert summary["hover_loaded_min_voltage_v"] == 23.4
+    assert summary["hover_loaded_mean_current_a"] == 16.5
+    assert summary["battery_voltage_in_6s_range"] is True
+    assert summary["command_transmission_enabled"] is False

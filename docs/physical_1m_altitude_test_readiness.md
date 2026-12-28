@@ -414,3 +414,17 @@ To reach a controlled 1.0 m altitude-only test as soon as responsibly possible *
   - **Disarming**: Accepted (`DISARM` ack `success=True, result=0`), `final_bench_state = COMPLETE`.
   - **Final FCU State**: `connected=True, armed=False, mode=MANUAL`, `command_transmission_enabled=False`.
 - **Automated Tests**: **`107 passed`** (`px4_flight_tests/tests/`).
+
+## 30. Physical Hover Characterization Preparation & Controller Audit
+
+- **Telemetry Logger Readiness (`px4_flight_tests/scripts/hover_characterization_logger.py`)**:
+  - Read-only 20 Hz logger (`COMMAND_TRANSMISSION_ENABLED = False`, zero setpoint publishers, zero arming/mode clients) recording `/mavros/state`, `/mavros/battery` (voltage, current), `/mavros/rc/in` (`ch3_pwm`, `ch3_norm`), `/mavros/vfr_hud` (`vfr_hud_throttle`), `/mavros/setpoint_raw/target_attitude` (`px4_target_thrust`), `/mavros/local_position/pose` (`z_m`, `roll_deg`, `pitch_deg`, `yaw_deg`), `/mavros/local_position/velocity_local` (`vz_m_s`), `/mavros/extended_state` (`landed_state`), and `/mavros/estimator_status` (`estimator_healthy`), plus per-topic `ages_s` and `telemetry_fresh`.
+  - `summarize_hover_samples()` explicitly distinguishes normalized RC throttle stick input (`ch3_norm`) from PX4 collective thrust (`px4_target_thrust` / `vfr_hud_throttle`), excludes disarmed, ground-contact (`landed_state != 2`), high-tilt (`> 10 deg`), stale, and unhealthy-estimator samples, and requires `>= 40` valid stable airborne samples (`>= 2.0 s` at 20 Hz) before flagging `sufficient_evidence_for_hover_estimate = True`.
+- **Physical Controller Audit (`baro_altitude_hold_10s.json` & `physical_altitude_control.py`)**:
+  - `hover_thrust_reference = 0.50` (`hover_thrust_calibrated = false`): uncalibrated placeholder; requires measured 6S hover thrust.
+  - `MPC_THR_HOVER`: PX4 internal hover-thrust parameter (unused by `SET_ATTITUDE_TARGET` direct thrust path, used by PX4 `ALTCTL`/`AUTO.LAND`).
+  - `thrust_max = 0.65`, `thrust_min = 0.12`, `max_thrust_slew_rate_per_s = 0.25`: verify `thrust_max` provides `>= 0.15` headroom above measured 6S hover thrust.
+  - Vertical PID (`kp_z = 0.25`, `ki_z = 0.02`, `kd_z = 0.15`, `integral_limit = 0.15`): verify/tune after 6S hover thrust is measured.
+  - Battery protection (`6S`, `[21.6 V, 25.5 V]`, `battery_timeout_s = 4.0`): verify loaded 6S sag stays `> 21.6 V` and current stays within the PDB `~60 A` XT60 rating.
+  - Readiness gates (`check_physical_readiness()`, `COMMAND_TRANSMISSION_ENABLED = False`, `ROS_DOMAIN_ID != 76`, FCU `1.17.0 / 12 / 2`): active and fail-closed.
+- **Supervised Characterization Status**: **Prepared / NOT YET EXECUTED** (no physical hover flight conducted in this session; `hover_thrust_calibrated = false`). Physical autonomous flight remains **NO-GO**.

@@ -82,7 +82,7 @@ Dedicated flight-test scripts, configs, unit tests, and verification logs live i
 > All autonomous flight results below were recorded in **PX4 v1.17.0 SIH SITL (`sihsim_quadx`, `ROS_DOMAIN_ID=76`)** or offline tests — **not** physical autonomous flight.
 
 ### Automated Testing
-- `px4_flight_tests/tests/`: **`107 passed`** (`0` failed, `0` skipped) covering V1 state machine, RC trigger, hover timing, touchdown/disarm, failsafes, 6S battery protection, hover-characterization summary, physical safety locks, props-off bench arm/disarm preflight gates, and 3D position-hold logic.
+- `px4_flight_tests/tests/`: **`108 passed`** (`0` failed, `0` skipped) covering V1 state machine, RC trigger, hover timing, touchdown/disarm, failsafes, 6S battery protection, hover-characterization filtering (`ch3_norm` vs PX4 collective thrust), physical safety locks, props-off bench arm/disarm preflight gates, and 3D position-hold logic.
 - `py_compile` & `git diff --check`: **PASS**.
 
 ### Nominal PX4 SIH SITL Mission Results (Three Consecutive Runs)
@@ -137,6 +137,25 @@ Prerequisites: **all propellers removed**, aircraft secured, QGC connected (`gcs
 ```bash
 source /opt/ros/jazzy/setup.bash && export ROS_DOMAIN_ID=0
 python3 px4_flight_tests/scripts/physical_bench_arm_disarm.py --confirm-props-off-and-secured --hold-s 3.0
+```
+
+### Run Telemetry-Only Hover Characterization Workflow (`ROS_DOMAIN_ID=0`)
+Start MAVROS with QGC forwarding to Mac (`10.7.18.6:14550`), record 20 Hz telemetry during an operator-supervised `MANUAL` hover, inspect the generated `hover_char_*.json` log, and stop processes cleanly:
+```bash
+# 1. Start MAVROS with QGC forwarding (Terminal 1)
+source /opt/ros/jazzy/setup.bash && export ROS_DOMAIN_ID=0
+ros2 launch mavros px4.launch fcu_url:=/dev/serial/by-id/usb-YARI_YARI_FMU_v6X.x_0-if00:115200 gcs_url:=udp://@10.7.18.6:14550
+
+# 2. Record telemetry-only hover characterization (Terminal 2)
+source /opt/ros/jazzy/setup.bash && export ROS_DOMAIN_ID=0
+python3 px4_flight_tests/scripts/hover_characterization_logger.py --duration 30.0
+
+# 3. Locate and analyze the latest characterization log
+ls -lt px4_flight_tests/logs/hover_char_*.json | head -n 1
+python3 px4_flight_tests/scripts/analyze_v1_mission_log.py px4_flight_tests/logs/hover_char_<TIMESTAMP>.json
+
+# 4. Stop running MAVROS / logger processes
+./px4_flight_tests/scripts/stop_v1_mission.sh
 ```
 
 ## Known Limitations & Physical Flight Blockers
