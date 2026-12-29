@@ -121,6 +121,7 @@ class CalibratedGroundProjector:
         height_m: float,
         body_roll_rad: float = 0.0,
         body_pitch_rad: float = 0.0,
+        already_undistorted: bool = False,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Return (fwd_m, left_m, valid_mask) in REP-103 body-level frame (+X fwd, +Y left)."""
         u_arr = np.asarray(u, dtype=np.float64).ravel()
@@ -131,10 +132,14 @@ class CalibratedGroundProjector:
         if n == 0 or not math.isfinite(height_m) or height_m <= 0.05:
             return nan, nan.copy(), bad
 
-        pts = np.stack([u_arr, v_arr], axis=1).reshape(-1, 1, 2)
-        und = cv2.undistortPoints(pts, self.calib.K, self.calib.D).reshape(-1, 2)
-        xc = und[:, 0]  # optical +X right
-        yc = und[:, 1]  # optical +Y down
+        if already_undistorted:
+            xc = (u_arr - self.calib.cx) / self.calib.fx
+            yc = (v_arr - self.calib.cy) / self.calib.fy
+        else:
+            pts = np.stack([u_arr, v_arr], axis=1).reshape(-1, 1, 2)
+            und = cv2.undistortPoints(pts, self.calib.K, self.calib.D).reshape(-1, 2)
+            xc = und[:, 0]  # optical +X right
+            yc = und[:, 1]  # optical +Y down
 
         # Optical frame -> camera body (+X fwd, +Y left, +Z up) before mount pitch/roll
         fwd0 = np.ones(n, dtype=np.float64)
@@ -169,18 +174,20 @@ class CalibratedGroundProjector:
 
 
 class AdaptiveFloorWallSegmenter:
-    """HSV+LAB floor vs wall/obstacle/unknown segmenter with explicit confidence."""
+    """HSV+LAB + Sobel/Canny seam floor vs wall/obstacle/unknown segmenter with temporal smoothing."""
 
     LABEL_UNKNOWN = 0
     LABEL_FLOOR = 1
     LABEL_WALL = 2
     LABEL_OBSTACLE = 3
 
-    def __init__(self, mahalanobis_thresh: float = 3.8, edge_weight: float = 0.25):
+    def __init__(self, mahalanobis_thresh: float = 3.8, seam_lab_diff: float = 6.5, temporal_alpha: float = 0.5):
         self.thresh_sq = mahalanobis_thresh ** 2
-        self.edge_weight = edge_weight
+        self.seam_lab_diff = seam_lab_diff
+        self.temporal_alpha = temporal_alpha
         self.mean_lab_hs: np.ndarray | None = None
         self.inv_cov: np.ndarray | None = None
+        self.prev_wall_rows: np.ndarray | None = None
         self.calibrated = False
 
     @staticmethod
@@ -231,7 +238,9 @@ class AdaptiveFloorWallSegmenter:
         floor_mask = cv2.morphologyEx(raw_floor.astype(np.uint8), cv2.MORPH_OPEN, kernel) > 0
         floor_mask = cv2.morphologyEx(floor_mask.astype(np.uint8), cv2.MORPH_CLOSE, kernel) > 0
 
-        edges = cv2.Canny(gray, 45, 130) > 0
+        edges = cv2.Canny(gray, 40, 120) > 0
+        sobel_y = np.abs(cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3))
+        lab_full = cv2.cvtColor(blur, cv2.COLOR_BGR2LAB).astype(np.float32)
         non_floor = (~floor_mask) & (~unknown_mask)
 
         h, w = work.shape[:2]
@@ -239,10 +248,10 @@ class AdaptiveFloorWallSegmenter:
         label_map[floor_mask] = self.LABEL_FLOOR
         label_map[non_floor] = self.LABEL_WALL
 
-        # Vectorized bottom-up wall-base detection across sampled columns
+        # 1. Color-based bottom-up non-floor boundary (preserves chair, cabinet, high-contrast walls)
         col_step = max(1, w // 120)
         cols = np.arange(0, w, col_step)
-        nf_sub = non_floor[::-1, cols].astype(np.float32)  # row 0 = bottom
+        nf_sub = non_floor[::-1, cols].astype(np.float32)
         min_run = max(4, h // 45)
         cs = np.vstack([np.zeros((1, len(cols)), dtype=np.float32), np.cumsum(nf_sub, axis=0)])
         win = np.zeros_like(nf_sub)
@@ -251,15 +260,70 @@ class AdaptiveFloorWallSegmenter:
         hit = (nf_sub > 0.5) & (win >= 0.80)
         has_hit = hit.any(axis=0)
         first_from_bottom = np.argmax(hit, axis=0)
-        wall_rows_work = np.where(has_hit, (h - 1) - first_from_bottom, -1)
+        r_color = np.where(has_hit, (h - 1) - first_from_bottom, -1)
+
+        # 2. Edge + LAB appearance-shift floor-wall seam detector (catches same-color grey walls, rejects tile joints)
+        r_seam = np.full(len(cols), -1, dtype=int)
+        sobel_thresh = max(22.0, float(np.percentile(sobel_y, 85)))
+        band = max(6, h // 20)
+        row_lo = max(band + 2, int(h * 0.12))
+        row_hi = int(h * 0.88)
+        for idx, c in enumerate(cols):
+            # Scan bottom-up for horizontal seam with sustained LAB shift above vs below
+            cand_rows = np.where((sobel_y[row_lo:row_hi, c] >= sobel_thresh) | edges[row_lo:row_hi, c])[0] + row_lo
+            for r in cand_rows[::-1]:
+                below = lab_full[r + 2 : min(h, r + 2 + band), c, :]
+                above = lab_full[max(0, r - 2 - band) : r - 1, c, :]
+                if len(below) < 3 or len(above) < 3:
+                    continue
+                lab_diff = float(np.linalg.norm(above.mean(axis=0) - below.mean(axis=0)))
+                # Reject thin tile joints (same color above & below) and require wall-side contrast
+                if lab_diff >= self.seam_lab_diff:
+                    r_seam[idx] = int(r)
+                    break
+
+        # Combine: choose nearer (larger r) valid boundary between color and seam
+        wall_rows_work = np.where(
+            (r_color >= 0) & (r_seam >= 0),
+            np.maximum(r_color, r_seam),
+            np.where(r_color >= 0, r_color, r_seam),
+        )
+
+        # 3. Spatial boundary continuity: 5-column sliding median filter to suppress isolated spikes
+        valid_idx = wall_rows_work >= 0
+        if np.sum(valid_idx) >= 5:
+            smoothed = wall_rows_work.copy()
+            for idx in range(len(wall_rows_work)):
+                if wall_rows_work[idx] < 0:
+                    continue
+                lo, hi = max(0, idx - 2), min(len(wall_rows_work), idx + 3)
+                nbrs = wall_rows_work[lo:hi]
+                nbrs = nbrs[nbrs >= 0]
+                if len(nbrs) >= 3:
+                    med = int(np.median(nbrs))
+                    if abs(int(wall_rows_work[idx]) - med) > max(8, h // 15):
+                        smoothed[idx] = med
+                else:
+                    smoothed[idx] = -1  # reject isolated 1-2 col noise
+            wall_rows_work = smoothed
+
+        # 4. Temporal consistency smoothing across frames
+        if self.prev_wall_rows is not None and len(self.prev_wall_rows) == len(wall_rows_work):
+            both = (wall_rows_work >= 0) & (self.prev_wall_rows >= 0)
+            blended = wall_rows_work.copy()
+            blended[both] = np.round(
+                self.temporal_alpha * wall_rows_work[both] + (1.0 - self.temporal_alpha) * self.prev_wall_rows[both]
+            ).astype(int)
+            wall_rows_work = blended
+        self.prev_wall_rows = wall_rows_work.copy()
 
         col_conf = np.zeros(len(cols), dtype=np.float32)
         for idx, r in enumerate(wall_rows_work):
             if r >= 0:
                 c = cols[idx]
-                edge_bonus = 0.15 if np.any(edges[max(0, r - 2) : min(h, r + 3), c]) else 0.0
+                edge_bonus = 0.15 if (np.any(edges[max(0, r - 2) : min(h, r + 3), c]) or sobel_y[r, c] >= sobel_thresh) else 0.0
                 unk_pen = 0.4 * float(np.mean(unknown_mask[max(0, r - 3) : min(h, r + 4), c]))
-                col_conf[idx] = max(0.1, min(1.0, 0.80 + edge_bonus - unk_pen))
+                col_conf[idx] = max(0.1, min(1.0, 0.78 + edge_bonus - unk_pen))
 
         if scale != 1.0:
             cols_out = np.clip(np.round(cols / scale).astype(int), 0, orig_w - 1)
@@ -367,10 +431,12 @@ def analyze_geometry_and_structures(
         cls = "CORNER"
     elif front is not None and front < 1.2 and (left is None or left < 1.2) and (right is None or right < 1.2):
         cls = "DEAD_END"
-    elif left is not None and right is not None and (front is None or front > 1.8):
+    elif left is not None and right is not None and front is not None and front > 1.8:
         cls = "CORRIDOR"
     elif front is not None:
         cls = "FRONTAL_WALL"
+    elif left is not None or right is not None:
+        cls = "PARTIAL_WALL_NO_FRONT"
     else:
         cls = "WALL_BOUNDARY"
 

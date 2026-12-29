@@ -125,13 +125,15 @@ Average peak altitude: `1.126 m`; average hover duration: `10.011 s`; confirmed 
 - **ROS 2 & GCS**:
   - `launch/obsbot_camera.launch.py` launches `usb_cam_node_exe` (`/obsbot/*`), `scripts/obsbot_health_monitor.py` (`/obsbot/health`), and `scripts/obsbot_gcs_bridge.py` (`http://0.0.0.0:8081/camera/{status,frame,video}` for `air-mouse-gcs`).
   - `scripts/obsbot_camnav_observer.py` (observation-only, `5 Hz` compressed): CamNav-style floor-plane projection & virtual wall scan consistency (`/obsbot/vision_consistency`); never feeds PX4 or active flight control.
-  - Calibration & recording: `scripts/calibrate_obsbot_intrinsics.py` (`calibration/obsbot_meet_se_720p.yaml`, pending checkerboard capture), `config/nidar_camera_mount.yaml` (`measured: false`, TF2 gated), `scripts/record_obsbot_lidar_bag.sh`, `scripts/compare_obsbot_lidar_bag.py`.
-- **Tests**: `tests/test_obsbot_vision.py` & `tests/test_competition_mission.py` (`7 passed`).
+  - Calibration & recording: `scripts/calibrate_obsbot_intrinsics.py` (`calibration/obsbot_meet_se_720p.yaml` physically calibrated: `22` views, `fx=934.21`, `fy=932.80`, `train_rms=0.2434 px`, `val_rms=0.3645 px`), `config/nidar_camera_mount.yaml` (`measured: false`, TF2 gated), `scripts/record_obsbot_lidar_bag.sh`, `scripts/compare_obsbot_lidar_bag.py`, `scripts/benchmark_obsbot_accuracy.py`.
+- **Physical Wall-Distance Benchmark (`105` frames across `1.00–1.50 m`, `h=0.76 m`, `pitch=-21.07°`)**: `100%` frontal detection (`105/105`), **`MAE = 9.52 cm`**, **`RMSE = 11.09 cm`**, **`Median = 8.70 cm`**, **`P95 = 18.40 cm`**, **`Bias = -8.34 cm`**. See [obsbot_accuracy_plots.png](docs/assets/obsbot_accuracy_plots.png) and [obsbot_benchmark_1_35m_pitch_verified_combined.jpg](docs/assets/obsbot_benchmark_1_35m_pitch_verified_combined.jpg).
+- **Tests**: `tests/test_obsbot_vision.py`, `tests/test_obsbot_perception.py`, `tests/test_competition_mission.py`, & `tests/test_mission_planners.py` (`13 passed`).
 
 ```bash
-# Launch OBSBOT Meet SE + health monitor + NIDAR-GCS HTTP/MJPEG bridge (ROS_DOMAIN_ID=0)
+# Launch OBSBOT Meet SE + health monitor + low-latency NIDAR-GCS dashboard (ROS_DOMAIN_ID=0)
 source /opt/ros/jazzy/setup.bash && export ROS_DOMAIN_ID=0
-ros2 launch "/home/drone/Documents/NIDAR AirMouse/launch/obsbot_camera.launch.py"
+ros2 launch "/home/drone/Documents/NIDAR AirMouse/launch/obsbot_camera.launch.py" bench_height_m:=0.76 bench_pitch_deg:=-21.07
+# View from Mac: http://<PI_IP>:8081/ (raw MJPEG: /camera/video)
 
 # Run observation-only CamNav-style virtual scan & LiDAR consistency observer
 python3 scripts/obsbot_camnav_observer.py --height-m 1.0

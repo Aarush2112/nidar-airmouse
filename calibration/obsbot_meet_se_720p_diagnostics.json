@@ -1,0 +1,52 @@
+{
+  "total_captured": 22,
+  "rejected_blur": 641,
+  "rejected_duplicate": 0,
+  "train_count": 18,
+  "inlier_count": 18,
+  "rejected": [],
+  "val_count": 4,
+  "regions_covered": [
+    "BC",
+    "BL",
+    "BR",
+    "CC",
+    "CL",
+    "CR",
+    "TC",
+    "TR"
+  ],
+  "train_rms_reproj_err_px": 0.2434,
+  "val_rms_reproj_err_px": 0.3645,
+  "per_image_errors_px": [
+    0.3092,
+    0.1926,
+    0.2065,
+    0.3,
+    0.2731,
+    0.3244,
+    0.2599,
+    0.2625,
+    0.2716,
+    0.2164,
+    0.1501,
+    0.1813,
+    0.2518,
+    0.1562,
+    0.1553,
+    0.2441,
+    0.2479,
+    0.2749
+  ],
+  "fx": 934.21,
+  "fy": 932.8,
+  "cx": 635.69,
+  "cy": 355.06,
+  "distortion_k1_k2_p1_p2_k3": [
+    0.035951,
+    -0.387844,
+    -0.001229,
+    -0.000179,
+    0.736825
+  ]
+}

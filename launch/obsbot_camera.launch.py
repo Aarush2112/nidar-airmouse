@@ -85,12 +85,15 @@ def _launch_setup(context, *args, **kwargs):
         sh = LaunchConfiguration("stream_height").perform(context)
         jq = LaunchConfiguration("jpeg_quality").perform(context)
         mf = LaunchConfiguration("max_stream_fps").perform(context)
+        bh = LaunchConfiguration("bench_height_m").perform(context)
+        bp = LaunchConfiguration("bench_pitch_deg").perform(context)
         actions.append(
             ExecuteProcess(
                 cmd=[
                     sys.executable, str(REPO_ROOT / "scripts" / "obsbot_gcs_bridge.py"),
                     "--stream-width", sw, "--stream-height", sh,
                     "--jpeg-quality", jq, "--max-stream-fps", mf,
+                    "--height-m", bh, "--pitch-deg", bp,
                 ],
                 output="screen",
             )
@@ -144,5 +147,7 @@ def generate_launch_description():
         DeclareLaunchArgument("stream_height", default_value="360"),
         DeclareLaunchArgument("jpeg_quality", default_value="65"),
         DeclareLaunchArgument("max_stream_fps", default_value="20.0"),
+        DeclareLaunchArgument("bench_height_m", default_value="0.76"),
+        DeclareLaunchArgument("bench_pitch_deg", default_value="-30.0"),
         OpaqueFunction(function=_launch_setup),
     ])

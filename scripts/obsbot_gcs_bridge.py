@@ -64,6 +64,7 @@ pre{margin:0;font-size:13px;line-height:1.4}
 <h2>NIDAR AirMouse — OBSBOT Meet SE (Low-Latency Live Feed)</h2>
 <div class="row">
   <button onclick="setRaw()" class="active" id="btn-raw">Raw Low-Latency (/camera/video)</button>
+  <button onclick="setMode('crosshair')" id="btn-crosshair">Optical Center Crosshair</button>
   <button onclick="setMode('combined')" id="btn-combined">Combined Perception</button>
   <button onclick="setMode('undistorted')" id="btn-undistorted">Undistorted</button>
   <button onclick="setMode('segmentation')" id="btn-segmentation">Floor/Wall Mask</button>
@@ -261,6 +262,19 @@ class SharedCameraState:
             return
         h, w = bgr.shape[:2]
         und = undistort_image(bgr, self.calib) if self.calib is not None else bgr.copy()
+
+        # Calibrated optical-centre crosshair view (drawn on full-res undistorted frame before resize)
+        cross_vis = und.copy()
+        if self.calib is not None:
+            ocx = int(round(self.calib.cx * (w / float(self.calib.width))))
+            ocy = int(round(self.calib.cy * (h / float(self.calib.height))))
+            cv2.line(cross_vis, (ocx - 36, ocy), (ocx + 36, ocy), (0, 255, 0), 2)
+            cv2.line(cross_vis, (ocx, ocy - 36), (ocx, ocy + 36), (0, 255, 0), 2)
+            cv2.circle(cross_vis, (ocx, ocy), 6, (0, 255, 255), 2)
+            cv2.putText(cross_vis, f"Optical Center ({self.calib.cx:.1f}, {self.calib.cy:.1f})", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 0), 2)
+        else:
+            cv2.putText(cross_vis, "UNCALIBRATED (no K matrix)", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 255), 2)
+
         seg = self.segmenter.segment(und, proc_width=320)
 
         seg_vis = und.copy()
@@ -275,7 +289,7 @@ class SharedCameraState:
 
         if self.calib is not None:
             proj = CalibratedGroundProjector(self.calib, mount_pitch_deg=self.pitch_deg)
-            xf, yl, vmask = proj.ground_points(cols[valid_rows], wrows[valid_rows], height_m=self.height_m)
+            xf, yl, vmask = proj.ground_points(cols[valid_rows], wrows[valid_rows], height_m=self.height_m, already_undistorted=True)
             geom = analyze_geometry_and_structures(xf, yl, vmask, seg["col_conf"][valid_rows])
             bird = render_birdseye_view(xf, yl, vmask, geom)
         else:
@@ -303,7 +317,7 @@ class SharedCameraState:
 
         q = self.jpeg_quality if self.jpeg_quality > 0 else 65
         modes = {}
-        for k, img in (("undistorted", und), ("segmentation", seg_vis), ("boundaries", bnd_vis), ("birdseye", bird), ("flow", flow_vis), ("combined", combined)):
+        for k, img in (("crosshair", cross_vis), ("undistorted", und), ("segmentation", seg_vis), ("boundaries", bnd_vis), ("birdseye", bird), ("flow", flow_vis), ("combined", combined)):
             if img.shape[1] > disp_w and k != "birdseye":
                 img = cv2.resize(img, (disp_w, disp_h), interpolation=cv2.INTER_LINEAR)
             ok, enc = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), q])
