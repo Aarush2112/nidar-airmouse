@@ -81,9 +81,17 @@ def _launch_setup(context, *args, **kwargs):
         ),
     ]
     if launch_gcs_bridge:
+        sw = LaunchConfiguration("stream_width").perform(context)
+        sh = LaunchConfiguration("stream_height").perform(context)
+        jq = LaunchConfiguration("jpeg_quality").perform(context)
+        mf = LaunchConfiguration("max_stream_fps").perform(context)
         actions.append(
             ExecuteProcess(
-                cmd=[sys.executable, str(REPO_ROOT / "scripts" / "obsbot_gcs_bridge.py")],
+                cmd=[
+                    sys.executable, str(REPO_ROOT / "scripts" / "obsbot_gcs_bridge.py"),
+                    "--stream-width", sw, "--stream-height", sh,
+                    "--jpeg-quality", jq, "--max-stream-fps", mf,
+                ],
                 output="screen",
             )
         )
@@ -132,5 +140,9 @@ def generate_launch_description():
             default_value=str(REPO_ROOT / "calibration" / "obsbot_meet_se_720p.yaml"),
         ),
         DeclareLaunchArgument("launch_gcs_bridge", default_value="true"),
+        DeclareLaunchArgument("stream_width", default_value="640"),
+        DeclareLaunchArgument("stream_height", default_value="360"),
+        DeclareLaunchArgument("jpeg_quality", default_value="65"),
+        DeclareLaunchArgument("max_stream_fps", default_value="20.0"),
         OpaqueFunction(function=_launch_setup),
     ])

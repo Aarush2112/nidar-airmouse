@@ -121,6 +121,7 @@ Average peak altitude: `1.126 m`; average hover duration: `10.011 s`; confirmed 
 
 - **Hardware**: OBSBOT Meet SE (`3564:fefe`), persistent path resolved from `/dev/v4l/by-id/usb-Remo_Tech_Co.__Ltd._OBSBOT_Meet_SE-video-index0`, V4L2 focus/zoom/pan/tilt locked (`focus_automatic_continuous=0`, `zoom_absolute=0`).
 - **Benchmark (`1280×720` MJPEG @ `30 FPS`)**: `/obsbot/image_raw/compressed` measured `30.08 FPS` (`42.27 Mbps`, `dt_ms` `17.6–45.1 ms`, `0` frames `> 50 ms`, `68.1%` CPU on `usb_cam_node_exe`, `111.3 MB` RSS, `49.6 °C`).
+- **Low-Latency GCS Streaming (`scripts/obsbot_gcs_bridge.py`)**: `KEEP_LAST(1)` `BEST_EFFORT` QoS, non-blocking ROS callback, decoupled perception worker thread, `TCP_NODELAY` latest-frame-only MJPEG push (`640×360 @ q=65` default, configurable via `stream_width`, `stream_height`, `jpeg_quality`, `max_stream_fps`). Measured `frame_age_s = 9–26 ms` (down from `316 ms`), `14.9 KB/frame` (`1.83 Mbps` at `15 FPS`, down from `42 Mbps`), `11.53 ms` LAN RTT / `10.09 ms` Tailscale RTT, and zero raw-stream slowdown when perception is enabled.
 - **ROS 2 & GCS**:
   - `launch/obsbot_camera.launch.py` launches `usb_cam_node_exe` (`/obsbot/*`), `scripts/obsbot_health_monitor.py` (`/obsbot/health`), and `scripts/obsbot_gcs_bridge.py` (`http://0.0.0.0:8081/camera/{status,frame,video}` for `air-mouse-gcs`).
   - `scripts/obsbot_camnav_observer.py` (observation-only, `5 Hz` compressed): CamNav-style floor-plane projection & virtual wall scan consistency (`/obsbot/vision_consistency`); never feeds PX4 or active flight control.
