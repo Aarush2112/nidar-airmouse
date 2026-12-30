@@ -191,41 +191,48 @@ class AdaptiveFloorWallSegmenter:
         self.calibrated = False
 
     @staticmethod
-    def _features(bgr: np.ndarray) -> np.ndarray:
+    def _features_and_lab(bgr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
         hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV).astype(np.float32)
         # Weight L down (0.45) to reduce sensitivity to shadows/brightness shifts
-        return np.stack([lab[:, :, 0] * 0.45, lab[:, :, 1], lab[:, :, 2], hsv[:, :, 1] * 0.6], axis=-1)
+        feat = np.stack([lab[:, :, 0] * 0.45, lab[:, :, 1], lab[:, :, 2], hsv[:, :, 1] * 0.6], axis=-1)
+        return feat, lab
 
     def fit_floor_patch(self, bgr: np.ndarray) -> float:
         """Fit adaptive floor distribution from bottom-center ROI; returns patch consistency confidence."""
         h, w = bgr.shape[:2]
-        feat = self._features(bgr)
+        feat, _ = self._features_and_lab(bgr)
         patch = feat[int(h * 0.76) : int(h * 0.96), int(w * 0.30) : int(w * 0.70)].reshape(-1, 4)
-        self.mean_lab_hs = patch.mean(axis=0)
+        self.mean_lab_hs = patch.mean(axis=0).astype(np.float32)
         cov = np.cov(patch.T) + np.eye(4, dtype=np.float32) * 12.0
-        self.inv_cov = np.linalg.inv(cov)
+        self.inv_cov = np.linalg.inv(cov).astype(np.float32)
         self.calibrated = True
         spread = float(np.sqrt(np.trace(cov)))
         return round(max(0.1, min(1.0, 1.0 - (spread - 15.0) / 80.0)), 3)
 
-    def segment(self, bgr: np.ndarray, proc_width: int = 320, return_full_masks: bool = True) -> dict:
+    def segment(
+        self,
+        bgr: np.ndarray,
+        proc_width: int = 320,
+        return_full_masks: bool = True,
+        output_size: tuple[int, int] | None = None,
+    ) -> dict:
         """Segment image into FLOOR, WALL, OBSTACLE, UNKNOWN and extract bottom-up wall boundary."""
-        orig_h, orig_w = bgr.shape[:2]
-        if orig_w > proc_width > 0:
-            scale = proc_width / float(orig_w)
-            work = cv2.resize(bgr, (proc_width, max(32, int(round(orig_h * scale)))), interpolation=cv2.INTER_AREA)
+        orig_h, orig_w = (output_size[1], output_size[0]) if output_size else bgr.shape[:2]
+        in_h, in_w = bgr.shape[:2]
+        if in_w > proc_width > 0:
+            work = cv2.resize(bgr, (proc_width, max(32, int(round(in_h * (proc_width / float(in_w)))))), interpolation=cv2.INTER_AREA)
         else:
-            scale = 1.0
             work = bgr
+        scale = work.shape[1] / float(orig_w)
 
         if not self.calibrated:
             self.fit_floor_patch(work)
 
         blur = cv2.GaussianBlur(work, (5, 5), 0)
-        feat = self._features(blur)
+        feat, lab_full = self._features_and_lab(blur)
         diff = feat - self.mean_lab_hs
-        dist_sq = np.einsum("...i,ij,...j->...", diff, self.inv_cov, diff)
+        dist_sq = ((diff @ self.inv_cov) * diff).sum(axis=-1)
 
         gray = cv2.cvtColor(blur, cv2.COLOR_BGR2GRAY)
         overexposed = gray >= 248
@@ -240,7 +247,6 @@ class AdaptiveFloorWallSegmenter:
 
         edges = cv2.Canny(gray, 40, 120) > 0
         sobel_y = np.abs(cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3))
-        lab_full = cv2.cvtColor(blur, cv2.COLOR_BGR2LAB).astype(np.float32)
         non_floor = (~floor_mask) & (~unknown_mask)
 
         h, w = work.shape[:2]

@@ -163,6 +163,10 @@ class SharedCameraState:
 
         self.segmenter = AdaptiveFloorWallSegmenter()
         self.flow = SparseOpticalFlowTracker()
+        self.projector = (
+            CalibratedGroundProjector(self.calib, mount_pitch_deg=self.pitch_deg)
+            if self.calib is not None else None
+        )
         self.last_perc_mono = 0.0
         self.last_perc_view_mono = 0.0
         self.active_perc_mode = "combined"
@@ -206,13 +210,15 @@ class SharedCameraState:
         return bgr
 
     def _encode_stream_jpeg(self, raw_jpeg: bytes, seq: int) -> bytes:
-        """Return pass-through JPEG if stream_width<=0, else fast resize+re-encode once per frame_seq."""
+        """Return pass-through JPEG if stream_width<=0, else libjpeg-turbo SIMD reduced decode + encode."""
         if self.stream_width <= 0 or self.stream_height <= 0:
             return raw_jpeg
         with self.lock:
             if self.stream_jpeg_seq == seq and self.stream_jpeg_cached is not None:
                 return self.stream_jpeg_cached
-        bgr = self._decode_once(raw_jpeg, seq)
+        # Use IMREAD_REDUCED_COLOR_2 (640x360 directly in libjpeg-turbo SIMD IDCT, ~2.7 ms vs ~6.6 ms)
+        flag = cv2.IMREAD_REDUCED_COLOR_2 if self.stream_width <= 640 else cv2.IMREAD_COLOR
+        bgr = cv2.imdecode(np.frombuffer(raw_jpeg, dtype=np.uint8), flag)
         if bgr is None:
             return raw_jpeg
         if bgr.shape[1] != self.stream_width or bgr.shape[0] != self.stream_height:
@@ -256,52 +262,71 @@ class SharedCameraState:
 
     def _perception_loop(self) -> None:
         last_seq = -1
-        min_period = 1.0 / max(1.0, self.perception_hz)
+        min_period = 1.0 / max(0.2, self.perception_hz)
         while True:
             with self.lock:
                 while not self._stop and (not self.perception_enabled or self.frame_seq == last_seq):
                     self.perc_cond.wait(timeout=0.5)
                 if self._stop:
                     return
+                now = time.monotonic()
+                rem = min_period - (now - self.last_perc_mono)
+                if rem > 0.002:
+                    self.perc_cond.wait(timeout=rem)
+                    continue
                 seq = self.frame_seq
                 raw = self.last_jpeg
             if raw is None:
                 continue
-            now = time.monotonic()
-            if now - self.last_perc_mono < min_period:
-                time.sleep(0.01)
-                continue
             last_seq = seq
-            self._process_perception(raw, seq, now)
+            self._process_perception(raw, seq, time.monotonic())
 
     def _process_perception(self, jpeg_bytes: bytes, seq: int, now: float) -> None:
         t0 = time.perf_counter()
-        bgr = self._decode_once(jpeg_bytes, seq)
-        if bgr is None:
-            return
-        h, w = bgr.shape[:2]
         render_views = (not self.rendered_modes) or ((now - self.last_perc_view_mono) < 5.0)
         mode = self.active_perc_mode if render_views else None
+        need_full = mode in ("undistorted", "crosshair", "segmentation", "boundaries", "combined")
 
-        # Only run expensive full-frame undistort when undistorted/crosshair visualization is requested
+        # Use 320x180 SIMD reduced decode (~1.7 ms) when full-res visualization is not needed
+        if need_full:
+            bgr_full = self._decode_once(jpeg_bytes, seq)
+            if bgr_full is None:
+                return
+            h, w = bgr_full.shape[:2]
+            bgr_work = bgr_full
+            out_size = None
+        else:
+            bgr_work = cv2.imdecode(np.frombuffer(jpeg_bytes, dtype=np.uint8), cv2.IMREAD_REDUCED_COLOR_4)
+            if bgr_work is None:
+                return
+            w = self.calib.width if self.calib else 1280
+            h = self.calib.height if self.calib else 720
+            bgr_full = bgr_work
+            out_size = (w, h)
+
         need_und = mode in ("undistorted", "crosshair")
-        und = undistort_image(bgr, self.calib) if (need_und and self.calib is not None) else bgr
+        und = undistort_image(bgr_full, self.calib) if (need_und and self.calib is not None) else bgr_full
 
-        seg = self.segmenter.segment(bgr, proc_width=320, return_full_masks=(mode == "segmentation"))
+        seg = self.segmenter.segment(
+            bgr_work, proc_width=320, return_full_masks=(mode == "segmentation"), output_size=out_size
+        )
         cols, wrows = seg["cols"], seg["wall_rows"]
         valid_rows = wrows >= 0
 
-        if self.calib is not None:
-            proj = CalibratedGroundProjector(self.calib, mount_pitch_deg=self.pitch_deg)
-            xf, yl, vmask = proj.ground_points(cols[valid_rows], wrows[valid_rows], height_m=self.height_m, already_undistorted=False)
+        if self.projector is not None:
+            xf, yl, vmask = self.projector.ground_points(cols[valid_rows], wrows[valid_rows], height_m=self.height_m, already_undistorted=False)
             geom = analyze_geometry_and_structures(xf, yl, vmask, seg["col_conf"][valid_rows])
         else:
             xf = yl = vmask = np.array([])
             geom = {"classification": "UNCALIBRATED", "frontal_m": None, "left_m": None, "right_m": None, "confidence": seg["confidence"]}
 
-        surv = detect_survivor_candidates(bgr)
-        fy_px = self.calib.fy if self.calib is not None else 600.0
-        fl = self.flow.update(bgr, height_m=self.height_m, fy_px=fy_px)
+        # On-demand diagnostics: run survivor candidate / optical flow only when needed
+        surv = detect_survivor_candidates(bgr_work, proc_width=320) if render_views else []
+        if mode == "flow":
+            fy_px = self.calib.fy if self.calib is not None else 600.0
+            fl = self.flow.update(bgr_work, height_m=self.height_m, fy_px=fy_px)
+        else:
+            fl = {"status": "ON_DEMAND_IDLE", "inliers": 0}
         proc_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
         modes = {}
@@ -322,11 +347,11 @@ class SharedCameraState:
             elif mode == "undistorted":
                 img_out = und
             elif mode == "segmentation":
-                img_out = bgr.copy()
+                img_out = bgr_full.copy()
                 img_out[seg["floor_mask"]] = (img_out[seg["floor_mask"]] * 0.6 + np.array([0, 140, 0]) * 0.4).astype(np.uint8)
                 img_out[seg["wall_mask"]] = (img_out[seg["wall_mask"]] * 0.65 + np.array([0, 0, 160]) * 0.35).astype(np.uint8)
             elif mode == "flow":
-                img_out = bgr.copy()
+                img_out = bgr_full.copy()
                 cv2.putText(img_out, f"Flow: {fl['status']} inliers={fl['inliers']} dx={fl.get('dx_m',0)}m", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
             elif mode in ("boundaries", "birdseye", "combined"):
                 if self.calib is not None:
@@ -337,7 +362,7 @@ class SharedCameraState:
                 if mode == "birdseye":
                     img_out = bird
                 else:
-                    bnd_vis = bgr.copy()
+                    bnd_vis = bgr_full.copy()
                     for c, r in zip(cols[valid_rows], wrows[valid_rows]):
                         cv2.circle(bnd_vis, (int(c), int(r)), 3, (0, 255, 255), -1)
                     for s in surv:
