@@ -22,6 +22,9 @@ from urllib.parse import parse_qs, urlparse
 
 import cv2
 import numpy as np
+
+# Prevent OpenCV multi-thread oversubscription alongside usb_cam & ROS 2 DDS threads on 4-core Pi 5
+cv2.setNumThreads(1)
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
@@ -139,6 +142,8 @@ class SharedCameraState:
         self.perception_hz = perception_hz
 
         self.last_jpeg: bytes | None = None
+        self.bgr_seq: int = -1
+        self.bgr_cached: np.ndarray | None = None
         self.stream_jpeg_seq: int = -1
         self.stream_jpeg_cached: bytes | None = None
         self.frame_seq: int = 0
@@ -188,6 +193,18 @@ class SharedCameraState:
             if self.perception_enabled:
                 self.perc_cond.notify_all()
 
+    def _decode_once(self, raw_jpeg: bytes, seq: int) -> np.ndarray | None:
+        """Decode JPEG at most once per frame_seq across streaming & perception consumers."""
+        with self.lock:
+            if self.bgr_seq == seq and self.bgr_cached is not None:
+                return self.bgr_cached
+        bgr = cv2.imdecode(np.frombuffer(raw_jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if bgr is not None:
+            with self.lock:
+                self.bgr_seq = seq
+                self.bgr_cached = bgr
+        return bgr
+
     def _encode_stream_jpeg(self, raw_jpeg: bytes, seq: int) -> bytes:
         """Return pass-through JPEG if stream_width<=0, else fast resize+re-encode once per frame_seq."""
         if self.stream_width <= 0 or self.stream_height <= 0:
@@ -195,11 +212,11 @@ class SharedCameraState:
         with self.lock:
             if self.stream_jpeg_seq == seq and self.stream_jpeg_cached is not None:
                 return self.stream_jpeg_cached
-        bgr = cv2.imdecode(np.frombuffer(raw_jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+        bgr = self._decode_once(raw_jpeg, seq)
         if bgr is None:
             return raw_jpeg
         if bgr.shape[1] != self.stream_width or bgr.shape[0] != self.stream_height:
-            bgr = cv2.resize(bgr, (self.stream_width, self.stream_height), interpolation=cv2.INTER_LINEAR)
+            bgr = cv2.resize(bgr, (self.stream_width, self.stream_height), interpolation=cv2.INTER_NEAREST)
         q = self.jpeg_quality if self.jpeg_quality > 0 else 70
         ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), q])
         out = bytes(enc) if ok else raw_jpeg
@@ -255,11 +272,11 @@ class SharedCameraState:
                 time.sleep(0.01)
                 continue
             last_seq = seq
-            self._process_perception(raw, now)
+            self._process_perception(raw, seq, now)
 
-    def _process_perception(self, jpeg_bytes: bytes, now: float) -> None:
+    def _process_perception(self, jpeg_bytes: bytes, seq: int, now: float) -> None:
         t0 = time.perf_counter()
-        bgr = cv2.imdecode(np.frombuffer(jpeg_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+        bgr = self._decode_once(jpeg_bytes, seq)
         if bgr is None:
             return
         h, w = bgr.shape[:2]

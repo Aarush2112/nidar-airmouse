@@ -162,6 +162,7 @@ def grid_line_residual(wx: np.ndarray, wy: np.ndarray, grid_spacing_m: float = 1
 
 def run_ros_observer(height_fallback_m: float = 1.0, max_hz: float = 5.0) -> int:
     import cv2
+    cv2.setNumThreads(1)
     import rclpy
     from rclpy.node import Node
     from rclpy.qos import qos_profile_sensor_data
