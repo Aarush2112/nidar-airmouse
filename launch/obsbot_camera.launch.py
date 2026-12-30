@@ -53,6 +53,8 @@ def _launch_setup(context, *args, **kwargs):
     mount_path = LaunchConfiguration("mount_file").perform(context)
     calib_path = LaunchConfiguration("calibration_file").perform(context)
     launch_gcs_bridge = LaunchConfiguration("launch_gcs_bridge").perform(context).lower() == "true"
+    use_native_mjpeg = LaunchConfiguration("use_native_mjpeg").perform(context).lower() == "true"
+    perc_hz = LaunchConfiguration("perception_hz").perform(context)
 
     if not os.path.exists(by_id_path):
         raise RuntimeError(f"OBSBOT Meet SE persistent device not found: {by_id_path}")
@@ -64,8 +66,16 @@ def _launch_setup(context, *args, **kwargs):
     if calib_path and os.path.isfile(calib_path):
         extra_params["camera_info_url"] = f"file://{os.path.abspath(calib_path)}"
 
-    actions = [
-        Node(
+    if use_native_mjpeg:
+        cam_action = ExecuteProcess(
+            cmd=[
+                sys.executable, str(REPO_ROOT / "scripts" / "obsbot_v4l2_pub.py"),
+                "--device", by_id_path, "--calib", calib_path,
+            ],
+            output="screen",
+        )
+    else:
+        cam_action = Node(
             package="usb_cam",
             executable="usb_cam_node_exe",
             namespace="obsbot",
@@ -74,7 +84,10 @@ def _launch_setup(context, *args, **kwargs):
             parameters=[cfg_path, extra_params],
             respawn=True,
             respawn_delay=3.0,
-        ),
+        )
+
+    actions = [
+        cam_action,
         ExecuteProcess(
             cmd=[sys.executable, str(REPO_ROOT / "scripts" / "obsbot_health_monitor.py")],
             output="screen",
@@ -94,6 +107,7 @@ def _launch_setup(context, *args, **kwargs):
                     "--stream-width", sw, "--stream-height", sh,
                     "--jpeg-quality", jq, "--max-stream-fps", mf,
                     "--height-m", bh, "--pitch-deg", bp,
+                    "--perception-hz", perc_hz,
                 ],
                 output="screen",
             )
@@ -143,6 +157,8 @@ def generate_launch_description():
             default_value=str(REPO_ROOT / "calibration" / "obsbot_meet_se_720p.yaml"),
         ),
         DeclareLaunchArgument("launch_gcs_bridge", default_value="true"),
+        DeclareLaunchArgument("use_native_mjpeg", default_value="true"),
+        DeclareLaunchArgument("perception_hz", default_value="5.0"),
         DeclareLaunchArgument("stream_width", default_value="640"),
         DeclareLaunchArgument("stream_height", default_value="360"),
         DeclareLaunchArgument("jpeg_quality", default_value="65"),

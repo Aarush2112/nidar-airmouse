@@ -163,3 +163,12 @@ def test_side_obstacle_does_not_trigger_false_doorway():
     x_door[17:23] = 2.60
     geom_door = analyze_geometry_and_structures(x_door, y_left, np.ones(n, dtype=bool), np.ones(n))
     assert geom_door["classification"] == "OPENING_OR_DOORWAY"
+
+
+def test_native_v4l2_camera_info_loader(tmp_path):
+    from obsbot_v4l2_pub import build_camera_info_msg
+
+    calib_p = Path(__file__).resolve().parents[1] / "calibration" / "obsbot_meet_se_720p.yaml"
+    info = build_camera_info_msg(str(calib_p), "camera_optical_frame", 1280, 720)
+    assert info.width == 1280 and info.height == 720
+    assert info.k[0] > 900.0 and info.header.frame_id == "camera_optical_frame"
