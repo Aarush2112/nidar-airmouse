@@ -178,11 +178,13 @@ class SharedCameraState:
         self.rendered_modes: dict[str, bytes] = {}
         self.perc_seq: int = 0
         self.external_detections: list[dict] = []
+        self.external_det_mono: float = 0.0
         self._stop = False
 
     def update_external_detections(self, dets: list[dict]) -> None:
         with self.lock:
-            self.external_detections = dets
+            self.external_detections = list(dets)
+            self.external_det_mono = time.monotonic()
 
     def update_frame(self, data: bytes) -> None:
         """Non-blocking (< 0.1 ms) latest-frame-only update called by ROS 2 subscriber."""
@@ -368,6 +370,17 @@ class SharedCameraState:
                     for s in surv:
                         x, y, bw, bh = s["bbox_xywh"]
                         cv2.rectangle(bnd_vis, (x, y), (x + bw, y + bh), (255, 0, 255), 2)
+                    with self.lock:
+                        ext_dets = list(self.external_detections) if (time.monotonic() - self.external_det_mono) <= 2.0 else []
+                    for d in ext_dets:
+                        bbox = d.get("bbox_xywh")
+                        if not bbox or len(bbox) != 4:
+                            continue
+                        x, y, bw, bh = [int(v) for v in bbox]
+                        conf = float(d.get("confidence", 0.0))
+                        label = f"{d.get('class', 'person')} {conf:.2f}"
+                        cv2.rectangle(bnd_vis, (x, y), (x + bw, y + bh), (0, 255, 0), 2)
+                        cv2.putText(bnd_vis, label, (x, max(18, y - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 0), 2)
                     cv2.putText(bnd_vis, f"{geom.get('classification')} | F:{geom.get('frontal_m')}m L:{geom.get('left_m')}m R:{geom.get('right_m')}m | {proc_ms}ms", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (0, 255, 255), 2)
                     if mode == "boundaries":
                         img_out = bnd_vis
@@ -518,6 +531,9 @@ def make_handler(shared: SharedCameraState, max_stream_fps: float):
                 with shared.lock:
                     perc = dict(shared.last_perc_summary)
                     perc["perception_enabled"] = shared.perception_enabled
+                    ext_fresh = (time.monotonic() - shared.external_det_mono) <= 2.0
+                    perc["survivor_detector_active"] = ext_fresh
+                    perc["survivor_detections"] = list(shared.external_detections) if ext_fresh else []
                 perc["camera"] = shared.snapshot_status()
                 self._send_json(200, perc)
                 return

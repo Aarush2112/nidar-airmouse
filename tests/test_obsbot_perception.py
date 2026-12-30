@@ -172,3 +172,36 @@ def test_native_v4l2_camera_info_loader(tmp_path):
     info = build_camera_info_msg(str(calib_p), "camera_optical_frame", 1280, 720)
     assert info.width == 1280 and info.height == 720
     assert info.k[0] > 900.0 and info.header.frame_id == "camera_optical_frame"
+
+
+def test_yolox_human_detector_grid_and_blank_frame():
+    from obsbot_human_detector import YoloxHumanDetector, _build_yolox_grids
+
+    grids, strides = _build_yolox_grids(416)
+    assert grids.shape == (3549, 2)
+    assert strides.shape == (3549, 1)
+
+    det = YoloxHumanDetector(conf_threshold=0.40, num_threads=1)
+    blank = np.zeros((360, 640, 3), dtype=np.uint8)
+    dets, infer_ms = det.detect_bgr(blank, coord_scale=2.0)
+    assert dets == []
+    assert infer_ms > 0.0
+
+    ok, enc = cv2.imencode(".jpg", np.zeros((720, 1280, 3), dtype=np.uint8))
+    assert ok
+    dets_c, infer_ms_c, w, h = det.detect_compressed(enc.tobytes())
+    assert dets_c == []
+    assert infer_ms_c > 0.0
+    assert (w, h) == (1280, 720)
+
+
+def test_gcs_bridge_external_detections_state():
+    from obsbot_gcs_bridge import SharedCameraState
+
+    st = SharedCameraState(calib_path="")
+    sample = [{"class": "person", "class_id": 0, "confidence": 0.85, "bbox_xywh": [50, 100, 120, 300]}]
+    st.update_external_detections(sample)
+    assert len(st.external_detections) == 1
+    assert st.external_detections[0]["class"] == "person"
+    assert st.external_det_mono > 0.0
+

@@ -53,6 +53,7 @@ def _launch_setup(context, *args, **kwargs):
     mount_path = LaunchConfiguration("mount_file").perform(context)
     calib_path = LaunchConfiguration("calibration_file").perform(context)
     launch_gcs_bridge = LaunchConfiguration("launch_gcs_bridge").perform(context).lower() == "true"
+    launch_human_detector = LaunchConfiguration("launch_human_detector").perform(context).lower() == "true"
     use_native_mjpeg = LaunchConfiguration("use_native_mjpeg").perform(context).lower() == "true"
     perc_hz = LaunchConfiguration("perception_hz").perform(context)
 
@@ -113,6 +114,19 @@ def _launch_setup(context, *args, **kwargs):
             )
         )
 
+    if launch_human_detector:
+        hf = LaunchConfiguration("human_detector_fps").perform(context)
+        hc = LaunchConfiguration("human_detector_conf").perform(context)
+        actions.append(
+            ExecuteProcess(
+                cmd=[
+                    sys.executable, str(REPO_ROOT / "scripts" / "obsbot_human_detector.py"),
+                    "--fps", hf, "--conf", hc,
+                ],
+                output="screen",
+            )
+        )
+
     if os.path.isfile(mount_path):
         mount_data = yaml.safe_load(Path(mount_path).read_text()) or {}
         tf_cfg = mount_data.get("transform", {})
@@ -157,6 +171,9 @@ def generate_launch_description():
             default_value=str(REPO_ROOT / "calibration" / "obsbot_meet_se_720p.yaml"),
         ),
         DeclareLaunchArgument("launch_gcs_bridge", default_value="true"),
+        DeclareLaunchArgument("launch_human_detector", default_value="false"),
+        DeclareLaunchArgument("human_detector_fps", default_value="5.0"),
+        DeclareLaunchArgument("human_detector_conf", default_value="0.40"),
         DeclareLaunchArgument("use_native_mjpeg", default_value="true"),
         DeclareLaunchArgument("perception_hz", default_value="5.0"),
         DeclareLaunchArgument("stream_width", default_value="640"),
