@@ -3,6 +3,7 @@ build/
 install/
 log/
 logs/
+previous_build_backup_*/
 .ros/
 .colcon/
 ros2_ws/.git-ros2-ws-backup/
