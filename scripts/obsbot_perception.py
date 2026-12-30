@@ -209,7 +209,7 @@ class AdaptiveFloorWallSegmenter:
         spread = float(np.sqrt(np.trace(cov)))
         return round(max(0.1, min(1.0, 1.0 - (spread - 15.0) / 80.0)), 3)
 
-    def segment(self, bgr: np.ndarray, proc_width: int = 320) -> dict:
+    def segment(self, bgr: np.ndarray, proc_width: int = 320, return_full_masks: bool = True) -> dict:
         """Segment image into FLOOR, WALL, OBSTACLE, UNKNOWN and extract bottom-up wall boundary."""
         orig_h, orig_w = bgr.shape[:2]
         if orig_w > proc_width > 0:
@@ -248,7 +248,7 @@ class AdaptiveFloorWallSegmenter:
         label_map[floor_mask] = self.LABEL_FLOOR
         label_map[non_floor] = self.LABEL_WALL
 
-        # 1. Color-based bottom-up non-floor boundary (preserves chair, cabinet, high-contrast walls)
+        # 1. Vectorized color-based bottom-up non-floor boundary
         col_step = max(1, w // 120)
         cols = np.arange(0, w, col_step)
         nf_sub = non_floor[::-1, cols].astype(np.float32)
@@ -262,36 +262,30 @@ class AdaptiveFloorWallSegmenter:
         first_from_bottom = np.argmax(hit, axis=0)
         r_color = np.where(has_hit, (h - 1) - first_from_bottom, -1)
 
-        # 2. Edge + LAB appearance-shift floor-wall seam detector (catches same-color grey walls, rejects tile joints)
-        r_seam = np.full(len(cols), -1, dtype=int)
+        # 2. Vectorized edge + LAB appearance-shift floor-wall seam detector (rejects tile joints)
         sobel_thresh = max(22.0, float(np.percentile(sobel_y, 85)))
         band = max(6, h // 20)
         row_lo = max(band + 2, int(h * 0.12))
         row_hi = int(h * 0.88)
-        for idx, c in enumerate(cols):
-            # Scan bottom-up for horizontal seam with sustained LAB shift above vs below
-            cand_rows = np.where((sobel_y[row_lo:row_hi, c] >= sobel_thresh) | edges[row_lo:row_hi, c])[0] + row_lo
-            for r in cand_rows[::-1]:
-                below = lab_full[r + 2 : min(h, r + 2 + band), c, :]
-                above = lab_full[max(0, r - 2 - band) : r - 1, c, :]
-                if len(below) < 3 or len(above) < 3:
-                    continue
-                lab_diff = float(np.linalg.norm(above.mean(axis=0) - below.mean(axis=0)))
-                # Reject thin tile joints (same color above & below) and require wall-side contrast
-                if lab_diff >= self.seam_lab_diff:
-                    r_seam[idx] = int(r)
-                    break
+        lab_sub = lab_full[:, cols, :]  # (h, C, 3)
+        lab_cs = np.vstack([np.zeros((1, len(cols), 3), dtype=np.float32), np.cumsum(lab_sub, axis=0)])
+        r_idx = np.arange(row_lo, row_hi)
+        below_mean = (lab_cs[np.minimum(h, r_idx + 2 + band)] - lab_cs[r_idx + 2]) / float(band)
+        above_mean = (lab_cs[r_idx - 1] - lab_cs[np.maximum(0, r_idx - 2 - band)]) / float(band)
+        lab_diff = np.linalg.norm(above_mean - below_mean, axis=2)  # (R, C)
+        seam_cand = ((sobel_y[row_lo:row_hi, cols] >= sobel_thresh) | edges[row_lo:row_hi, cols]) & (lab_diff >= self.seam_lab_diff)
+        seam_rev = seam_cand[::-1, :]
+        has_seam = seam_rev.any(axis=0)
+        r_seam = np.where(has_seam, (row_hi - 1) - np.argmax(seam_rev, axis=0), -1)
 
-        # Combine: choose nearer (larger r) valid boundary between color and seam
         wall_rows_work = np.where(
             (r_color >= 0) & (r_seam >= 0),
             np.maximum(r_color, r_seam),
             np.where(r_color >= 0, r_color, r_seam),
         )
 
-        # 3. Spatial boundary continuity: 5-column sliding median filter to suppress isolated spikes
-        valid_idx = wall_rows_work >= 0
-        if np.sum(valid_idx) >= 5:
+        # 3. Spatial boundary continuity: 5-column sliding median filter
+        if np.sum(wall_rows_work >= 0) >= 5:
             smoothed = wall_rows_work.copy()
             for idx in range(len(wall_rows_work)):
                 if wall_rows_work[idx] < 0:
@@ -304,7 +298,7 @@ class AdaptiveFloorWallSegmenter:
                     if abs(int(wall_rows_work[idx]) - med) > max(8, h // 15):
                         smoothed[idx] = med
                 else:
-                    smoothed[idx] = -1  # reject isolated 1-2 col noise
+                    smoothed[idx] = -1
             wall_rows_work = smoothed
 
         # 4. Temporal consistency smoothing across frames
@@ -318,14 +312,15 @@ class AdaptiveFloorWallSegmenter:
         self.prev_wall_rows = wall_rows_work.copy()
 
         col_conf = np.zeros(len(cols), dtype=np.float32)
-        for idx, r in enumerate(wall_rows_work):
-            if r >= 0:
-                c = cols[idx]
-                edge_bonus = 0.15 if (np.any(edges[max(0, r - 2) : min(h, r + 3), c]) or sobel_y[r, c] >= sobel_thresh) else 0.0
-                unk_pen = 0.4 * float(np.mean(unknown_mask[max(0, r - 3) : min(h, r + 4), c]))
-                col_conf[idx] = max(0.1, min(1.0, 0.78 + edge_bonus - unk_pen))
+        valid_c = wall_rows_work >= 0
+        if np.any(valid_c):
+            c_idx = cols[valid_c]
+            r_val = wall_rows_work[valid_c]
+            edge_hit = (sobel_y[r_val, c_idx] >= sobel_thresh) | edges[r_val, c_idx]
+            unk_hit = unknown_mask[r_val, c_idx].astype(np.float32)
+            col_conf[valid_c] = np.clip(0.78 + 0.15 * edge_hit - 0.4 * unk_hit, 0.1, 1.0)
 
-        if scale != 1.0:
+        if return_full_masks and scale != 1.0:
             cols_out = np.clip(np.round(cols / scale).astype(int), 0, orig_w - 1)
             wall_rows_out = np.where(wall_rows_work >= 0, np.clip(np.round(wall_rows_work / scale).astype(int), 0, orig_h - 1), -1)
             floor_full = cv2.resize(floor_mask.astype(np.uint8), (orig_w, orig_h), interpolation=cv2.INTER_NEAREST) > 0
@@ -333,7 +328,11 @@ class AdaptiveFloorWallSegmenter:
             unk_full = cv2.resize(unknown_mask.astype(np.uint8), (orig_w, orig_h), interpolation=cv2.INTER_NEAREST) > 0
             lbl_full = cv2.resize(label_map, (orig_w, orig_h), interpolation=cv2.INTER_NEAREST)
         else:
-            cols_out, wall_rows_out = cols, wall_rows_work
+            cols_out = np.clip(np.round(cols / scale).astype(int), 0, orig_w - 1) if scale != 1.0 else cols
+            wall_rows_out = (
+                np.where(wall_rows_work >= 0, np.clip(np.round(wall_rows_work / scale).astype(int), 0, orig_h - 1), -1)
+                if scale != 1.0 else wall_rows_work
+            )
             floor_full, wall_full, unk_full, lbl_full = floor_mask, non_floor, unknown_mask, label_map
 
         floor_frac = float(np.mean(floor_mask[int(h * 0.65) :, :]))
@@ -395,18 +394,19 @@ def analyze_geometry_and_structures(
         _, _, vh = np.linalg.svd(centered, full_matrices=False)
         wall_angle = round(math.degrees(math.atan2(vh[0, 1], vh[0, 0])), 1)
 
-    # Opening / doorway detection: contiguous range jump (> 0.6 m) flanked by nearer wall segments
+    # Opening / doorway detection: require a deep gap flanked on BOTH left & right by walls at similar range
+    # (prevents nearby side obstacles like a cabinet/chair from falsely triggering OPENING_OR_DOORWAY)
     openings = []
-    if len(rng) >= 12:
-        med_r = float(np.median(rng))
-        far_mask = rng > (med_r + 0.65)
-        if np.any(far_mask):
-            idx = np.where(far_mask)[0]
-            if idx[0] > 1 and idx[-1] < len(rng) - 2 and len(idx) >= 3:
-                openings.append({
-                    "bearing_deg": round(float(np.mean(angles[idx])), 1),
-                    "depth_m": round(float(np.median(rng[idx])), 3),
-                })
+    if len(rng) >= 16:
+        for i in range(4, len(rng) - 8):
+            left_seg = rng[max(0, i - 6) : i]
+            gap_seg = rng[i : i + 4]
+            right_seg = rng[i + 4 : min(len(rng), i + 10)]
+            if len(left_seg) >= 3 and len(right_seg) >= 3 and abs(float(angles[i + 2])) <= 25.0:
+                l_med, r_med, g_med = float(np.median(left_seg)), float(np.median(right_seg)), float(np.median(gap_seg))
+                if abs(l_med - r_med) < 0.55 and g_med > max(l_med, r_med) + 0.75:
+                    openings.append({"bearing_deg": round(float(angles[i + 2]), 1), "depth_m": round(g_med, 3)})
+                    break
 
     # Corner detection: sharp direction change in wall points (> 35 deg between left and right halves)
     corners = []
@@ -509,10 +509,13 @@ class SparseOpticalFlowTracker:
         self.prev_gray: np.ndarray | None = None
         self.prev_pts: np.ndarray | None = None
 
-    def update(self, bgr: np.ndarray, *, height_m: float = 1.0, fy_px: float = 600.0) -> dict:
-        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-        if self.prev_gray is None or self.prev_pts is None or len(self.prev_pts) < 15:
-            pts = cv2.goodFeaturesToTrack(gray, maxCorners=self.max_corners, qualityLevel=0.02, minDistance=12)
+    def update(self, bgr: np.ndarray, *, height_m: float = 1.0, fy_px: float = 600.0, proc_width: int = 320) -> dict:
+        orig_h, orig_w = bgr.shape[:2]
+        scale = (proc_width / float(orig_w)) if (orig_w > proc_width > 0) else 1.0
+        work = cv2.resize(bgr, (proc_width, max(32, int(round(orig_h * scale)))), interpolation=cv2.INTER_AREA) if scale != 1.0 else bgr
+        gray = cv2.cvtColor(work, cv2.COLOR_BGR2GRAY)
+        if self.prev_gray is None or self.prev_pts is None or len(self.prev_pts) < 15 or self.prev_gray.shape != gray.shape:
+            pts = cv2.goodFeaturesToTrack(gray, maxCorners=self.max_corners, qualityLevel=0.02, minDistance=8)
             self.prev_gray = gray
             self.prev_pts = pts
             return {"status": "INIT", "tracked": 0, "inliers": 0, "dx_m": 0.0, "dy_m": 0.0, "quality": 0.0}
@@ -527,24 +530,24 @@ class SparseOpticalFlowTracker:
         good_old = self.prev_pts[st.ravel() == 1].reshape(-1, 2)
         if len(good_new) < 8:
             self.prev_gray = gray
-            self.prev_pts = cv2.goodFeaturesToTrack(gray, maxCorners=self.max_corners, qualityLevel=0.02, minDistance=12)
+            self.prev_pts = cv2.goodFeaturesToTrack(gray, maxCorners=self.max_corners, qualityLevel=0.02, minDistance=8)
             return {"status": "INSUFFICIENT_FEATURES", "tracked": len(good_new), "inliers": 0, "dx_m": 0.0, "dy_m": 0.0, "quality": 0.0}
 
-        _, inliers = cv2.estimateAffinePartial2D(good_old, good_new, method=cv2.RANSAC, ransacReprojThreshold=3.0)
+        _, inliers = cv2.estimateAffinePartial2D(good_old, good_new, method=cv2.RANSAC, ransacReprojThreshold=2.0)
         inlier_mask = (inliers.ravel() == 1) if inliers is not None else np.ones(len(good_new), dtype=bool)
         if np.sum(inlier_mask) < 5:
             inlier_mask = np.ones(len(good_new), dtype=bool)
 
-        delta = good_new[inlier_mask] - good_old[inlier_mask]
+        delta = (good_new[inlier_mask] - good_old[inlier_mask]) / scale
         dx_px = float(np.median(delta[:, 0]))
         dy_px = float(np.median(delta[:, 1]))
-        scale = (height_m / fy_px) if (fy_px > 0 and height_m > 0) else 0.0
+        phys_scale = (height_m / fy_px) if (fy_px > 0 and height_m > 0) else 0.0
         inlier_count = int(np.sum(inlier_mask))
         quality = round(min(1.0, inlier_count / max(1, len(good_new))), 3)
 
         self.prev_gray = gray
         if inlier_count < 30:
-            self.prev_pts = cv2.goodFeaturesToTrack(gray, maxCorners=self.max_corners, qualityLevel=0.02, minDistance=12)
+            self.prev_pts = cv2.goodFeaturesToTrack(gray, maxCorners=self.max_corners, qualityLevel=0.02, minDistance=8)
         else:
             self.prev_pts = good_new[inlier_mask].reshape(-1, 1, 2)
 
@@ -554,25 +557,34 @@ class SparseOpticalFlowTracker:
             "inliers": inlier_count,
             "dx_px": round(dx_px, 2),
             "dy_px": round(dy_px, 2),
-            "dx_m": round(dx_px * scale, 4),
-            "dy_m": round(dy_px * scale, 4),
+            "dx_m": round(dx_px * phys_scale, 4),
+            "dy_m": round(dy_px * phys_scale, 4),
             "quality": quality,
         }
 
 
-def detect_survivor_candidates(bgr: np.ndarray, min_area_px: int = 350) -> list[dict]:
+def detect_survivor_candidates(bgr: np.ndarray, min_area_px: int = 350, proc_width: int = 320) -> list[dict]:
     """Observation-only red/orange target candidate detector (no world/grid tagging without localization)."""
-    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    orig_h, orig_w = bgr.shape[:2]
+    scale = (proc_width / float(orig_w)) if (orig_w > proc_width > 0) else 1.0
+    work = cv2.resize(bgr, (proc_width, max(32, int(round(orig_h * scale)))), interpolation=cv2.INTER_AREA) if scale != 1.0 else bgr
+    hsv = cv2.cvtColor(work, cv2.COLOR_BGR2HSV)
     m1 = cv2.inRange(hsv, (0, 90, 60), (14, 255, 255))
     m2 = cv2.inRange(hsv, (165, 90, 60), (180, 255, 255))
-    mask = cv2.morphologyEx(m1 | m2, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    mask = cv2.morphologyEx(m1 | m2, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    scaled_min = max(12.0, min_area_px * (scale ** 2))
     out = []
     for cnt in contours:
         area = cv2.contourArea(cnt)
-        if area < min_area_px:
+        if area < scaled_min:
             continue
         x, y, w, h = cv2.boundingRect(cnt)
-        conf = round(min(0.95, 0.45 + area / 8000.0), 3)
-        out.append({"class": "survivor_candidate", "bbox_xywh": [int(x), int(y), int(w), int(h)], "confidence": conf})
+        full_area = area / (scale ** 2)
+        conf = round(min(0.95, 0.45 + full_area / 8000.0), 3)
+        out.append({
+            "class": "survivor_candidate",
+            "bbox_xywh": [int(round(x / scale)), int(round(y / scale)), int(round(w / scale)), int(round(h / scale))],
+            "confidence": conf,
+        })
     return out

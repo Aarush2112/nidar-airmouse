@@ -147,3 +147,19 @@ def test_out_of_fov_rejection_for_bench_geometry():
     assert valid[1] is np.True_ and 1.5 < float(xf[1]) < 1.8  # v=410 projects to ~1.67 m
     assert valid[2] is np.False_  # > 4.0 m rejected
     assert valid[3] is np.False_  # above horizon rejected
+
+
+def test_side_obstacle_does_not_trigger_false_doorway():
+    # Simulate 1.50 m frontal wall with a 1.05 m side cabinet on the right (must NOT be OPENING_OR_DOORWAY)
+    n = 40
+    y_left = np.linspace(1.0, -1.0, n)
+    x_fwd = np.full(n, 1.50)
+    x_fwd[-10:] = 1.05  # right-side cabinet
+    geom = analyze_geometry_and_structures(x_fwd, y_left, np.ones(n, dtype=bool), np.ones(n))
+    assert geom["classification"] != "OPENING_OR_DOORWAY"
+
+    # Simulate true flanked doorway gap in frontal sector
+    x_door = np.full(n, 1.20)
+    x_door[17:23] = 2.60
+    geom_door = analyze_geometry_and_structures(x_door, y_left, np.ones(n, dtype=bool), np.ones(n))
+    assert geom_door["classification"] == "OPENING_OR_DOORWAY"

@@ -159,6 +159,8 @@ class SharedCameraState:
         self.segmenter = AdaptiveFloorWallSegmenter()
         self.flow = SparseOpticalFlowTracker()
         self.last_perc_mono = 0.0
+        self.last_perc_view_mono = 0.0
+        self.active_perc_mode = "combined"
         self.last_perc_summary: dict = {
             "calibrated": self.calib is not None,
             "calibration_error": self.calib_error,
@@ -261,72 +263,85 @@ class SharedCameraState:
         if bgr is None:
             return
         h, w = bgr.shape[:2]
-        und = undistort_image(bgr, self.calib) if self.calib is not None else bgr.copy()
+        render_views = (not self.rendered_modes) or ((now - self.last_perc_view_mono) < 5.0)
+        mode = self.active_perc_mode if render_views else None
 
-        # Calibrated optical-centre crosshair view (drawn on full-res undistorted frame before resize)
-        cross_vis = und.copy()
-        if self.calib is not None:
-            ocx = int(round(self.calib.cx * (w / float(self.calib.width))))
-            ocy = int(round(self.calib.cy * (h / float(self.calib.height))))
-            cv2.line(cross_vis, (ocx - 36, ocy), (ocx + 36, ocy), (0, 255, 0), 2)
-            cv2.line(cross_vis, (ocx, ocy - 36), (ocx, ocy + 36), (0, 255, 0), 2)
-            cv2.circle(cross_vis, (ocx, ocy), 6, (0, 255, 255), 2)
-            cv2.putText(cross_vis, f"Optical Center ({self.calib.cx:.1f}, {self.calib.cy:.1f})", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 0), 2)
-        else:
-            cv2.putText(cross_vis, "UNCALIBRATED (no K matrix)", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 255), 2)
+        # Only run expensive full-frame undistort when undistorted/crosshair visualization is requested
+        need_und = mode in ("undistorted", "crosshair")
+        und = undistort_image(bgr, self.calib) if (need_und and self.calib is not None) else bgr
 
-        seg = self.segmenter.segment(und, proc_width=320)
-
-        seg_vis = und.copy()
-        seg_vis[seg["floor_mask"]] = (seg_vis[seg["floor_mask"]] * 0.6 + np.array([0, 140, 0]) * 0.4).astype(np.uint8)
-        seg_vis[seg["wall_mask"]] = (seg_vis[seg["wall_mask"]] * 0.65 + np.array([0, 0, 160]) * 0.35).astype(np.uint8)
-
-        bnd_vis = und.copy()
+        seg = self.segmenter.segment(bgr, proc_width=320, return_full_masks=(mode == "segmentation"))
         cols, wrows = seg["cols"], seg["wall_rows"]
         valid_rows = wrows >= 0
-        for c, r in zip(cols[valid_rows], wrows[valid_rows]):
-            cv2.circle(bnd_vis, (int(c), int(r)), 3, (0, 255, 255), -1)
 
         if self.calib is not None:
             proj = CalibratedGroundProjector(self.calib, mount_pitch_deg=self.pitch_deg)
-            xf, yl, vmask = proj.ground_points(cols[valid_rows], wrows[valid_rows], height_m=self.height_m, already_undistorted=True)
+            xf, yl, vmask = proj.ground_points(cols[valid_rows], wrows[valid_rows], height_m=self.height_m, already_undistorted=False)
             geom = analyze_geometry_and_structures(xf, yl, vmask, seg["col_conf"][valid_rows])
-            bird = render_birdseye_view(xf, yl, vmask, geom)
         else:
+            xf = yl = vmask = np.array([])
             geom = {"classification": "UNCALIBRATED", "frontal_m": None, "left_m": None, "right_m": None, "confidence": seg["confidence"]}
-            bird = np.full((420, 420, 3), 24, dtype=np.uint8)
-            cv2.putText(bird, "PENDING INTRINSIC CALIBRATION", (35, 210), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 180, 255), 2)
 
-        surv = detect_survivor_candidates(und)
-        for s in surv:
-            x, y, bw, bh = s["bbox_xywh"]
-            cv2.rectangle(bnd_vis, (x, y), (x + bw, y + bh), (255, 0, 255), 2)
-
+        surv = detect_survivor_candidates(bgr)
         fy_px = self.calib.fy if self.calib is not None else 600.0
-        fl = self.flow.update(und, height_m=self.height_m, fy_px=fy_px)
-        flow_vis = und.copy()
-        cv2.putText(flow_vis, f"Flow: {fl['status']} inliers={fl['inliers']} dx={fl.get('dx_m',0)}m", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
-
+        fl = self.flow.update(bgr, height_m=self.height_m, fy_px=fy_px)
         proc_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        cv2.putText(bnd_vis, f"{geom.get('classification')} | F:{geom.get('frontal_m')}m L:{geom.get('left_m')}m R:{geom.get('right_m')}m | {proc_ms}ms", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (0, 255, 255), 2)
 
-        bird_resized = cv2.resize(bird, (int(h * 0.65), int(h * 0.65)))
-        disp_w = self.stream_width if self.stream_width > 0 else 640
-        disp_h = self.stream_height if self.stream_height > 0 else 360
-        combined = np.hstack([cv2.resize(bnd_vis, (int(disp_w * 0.65), disp_h)), cv2.resize(bird_resized, (int(disp_w * 0.35), disp_h))])
-
-        q = self.jpeg_quality if self.jpeg_quality > 0 else 65
         modes = {}
-        for k, img in (("crosshair", cross_vis), ("undistorted", und), ("segmentation", seg_vis), ("boundaries", bnd_vis), ("birdseye", bird), ("flow", flow_vis), ("combined", combined)):
-            if img.shape[1] > disp_w and k != "birdseye":
-                img = cv2.resize(img, (disp_w, disp_h), interpolation=cv2.INTER_LINEAR)
-            ok, enc = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), q])
-            if ok:
-                modes[k] = bytes(enc)
+        if render_views and mode is not None:
+            disp_w = self.stream_width if self.stream_width > 0 else 640
+            disp_h = self.stream_height if self.stream_height > 0 else 360
+            q = self.jpeg_quality if self.jpeg_quality > 0 else 65
+            img_out = None
+            if mode == "crosshair":
+                img_out = und.copy()
+                if self.calib is not None:
+                    ocx = int(round(self.calib.cx * (w / float(self.calib.width))))
+                    ocy = int(round(self.calib.cy * (h / float(self.calib.height))))
+                    cv2.line(img_out, (ocx - 36, ocy), (ocx + 36, ocy), (0, 255, 0), 2)
+                    cv2.line(img_out, (ocx, ocy - 36), (ocx, ocy + 36), (0, 255, 0), 2)
+                    cv2.circle(img_out, (ocx, ocy), 6, (0, 255, 255), 2)
+                    cv2.putText(img_out, f"Optical Center ({self.calib.cx:.1f}, {self.calib.cy:.1f})", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 0), 2)
+            elif mode == "undistorted":
+                img_out = und
+            elif mode == "segmentation":
+                img_out = bgr.copy()
+                img_out[seg["floor_mask"]] = (img_out[seg["floor_mask"]] * 0.6 + np.array([0, 140, 0]) * 0.4).astype(np.uint8)
+                img_out[seg["wall_mask"]] = (img_out[seg["wall_mask"]] * 0.65 + np.array([0, 0, 160]) * 0.35).astype(np.uint8)
+            elif mode == "flow":
+                img_out = bgr.copy()
+                cv2.putText(img_out, f"Flow: {fl['status']} inliers={fl['inliers']} dx={fl.get('dx_m',0)}m", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+            elif mode in ("boundaries", "birdseye", "combined"):
+                if self.calib is not None:
+                    bird = render_birdseye_view(xf, yl, vmask, geom)
+                else:
+                    bird = np.full((420, 420, 3), 24, dtype=np.uint8)
+                    cv2.putText(bird, "PENDING INTRINSIC CALIBRATION", (35, 210), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 180, 255), 2)
+                if mode == "birdseye":
+                    img_out = bird
+                else:
+                    bnd_vis = bgr.copy()
+                    for c, r in zip(cols[valid_rows], wrows[valid_rows]):
+                        cv2.circle(bnd_vis, (int(c), int(r)), 3, (0, 255, 255), -1)
+                    for s in surv:
+                        x, y, bw, bh = s["bbox_xywh"]
+                        cv2.rectangle(bnd_vis, (x, y), (x + bw, y + bh), (255, 0, 255), 2)
+                    cv2.putText(bnd_vis, f"{geom.get('classification')} | F:{geom.get('frontal_m')}m L:{geom.get('left_m')}m R:{geom.get('right_m')}m | {proc_ms}ms", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (0, 255, 255), 2)
+                    if mode == "boundaries":
+                        img_out = bnd_vis
+                    else:
+                        img_out = np.hstack([cv2.resize(bnd_vis, (int(disp_w * 0.65), disp_h)), cv2.resize(bird, (int(disp_w * 0.35), disp_h))])
+            if img_out is not None:
+                if img_out.shape[1] > disp_w and mode not in ("birdseye", "combined"):
+                    img_out = cv2.resize(img_out, (disp_w, disp_h), interpolation=cv2.INTER_LINEAR)
+                ok, enc = cv2.imencode(".jpg", img_out, [int(cv2.IMWRITE_JPEG_QUALITY), q])
+                if ok:
+                    modes[mode] = bytes(enc)
 
         with self.lock:
             self.last_perc_mono = now
-            self.rendered_modes = modes
+            if modes:
+                self.rendered_modes.update(modes)
             self.perc_seq += 1
             self.last_perc_summary = {
                 "perception_enabled": self.perception_enabled,
@@ -379,6 +394,9 @@ class SharedCameraState:
     def get_fresh_jpeg(self, mode: str | None = None) -> bytes | None:
         now = time.monotonic()
         with self.lock:
+            if mode:
+                self.active_perc_mode = mode
+                self.last_perc_view_mono = now
             if self.last_jpeg is None or self.last_rx_mono is None or (now - self.last_rx_mono > self.stale_timeout_s):
                 return None
             if mode and mode in self.rendered_modes:
@@ -559,7 +577,7 @@ def main() -> int:
     parser.add_argument("--stream-height", type=int, default=360, help="0 = native 720p pass-through")
     parser.add_argument("--jpeg-quality", type=int, default=65)
     parser.add_argument("--disable-perception", action="store_true")
-    parser.add_argument("--perception-hz", type=float, default=5.0)
+    parser.add_argument("--perception-hz", type=float, default=10.0)
     parser.add_argument("--calib", default=str(SCRIPTS_DIR.parent / "calibration" / "obsbot_meet_se_720p.yaml"))
     parser.add_argument("--height-m", type=float, default=0.50)
     parser.add_argument("--pitch-deg", type=float, default=-35.0)
